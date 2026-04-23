@@ -1,5 +1,8 @@
 El **Club de Rol Sansano (CdRS)** es una iniciativa de la **UTFSM** la cual a lo largo del año, realiza distintas actividades y eventos. Para esta ocasión nos enfocaremos en los **Prestamos de Juegos de Mesa**, esta actividad se realiza continuamente en el semestre y presenta otra modalidad especial para el evento **Nerdonomicon** y las **Juntas Masivas**.
 
+> [!NOTE]
+> La **Nerdonomicon** y las **Juntas Masivas** son eventos en donde se reúne una gran cantidad de gente a jugar y por ende a pedir **Juegos de Mesa**, en estos eventos la iniciativa ubica puestos de atención donde proporcionan los **Prestamos de Juegos de Mesa**.
+
 ## Flujo Humano
 A continuación se presentan diagramas que representan el proceso de **Prestamos de Juegos de Mesa** de forma simple sin conceptos de software.
 
@@ -29,7 +32,8 @@ Los problemas principalmente están asociados de la siguiente manera:
 
 Junto a esto se le agrega que utilizar un *ecosistema* dividido con diferentes "looks" también empeora la experiencia del usuario y no permite reflejar la imagen de **CdRS** en sus sistemas.
 
+## Objetivo
+El propósito de este proyecto es desarrollar una **plataforma centralizada** que reemplace el actual ecosistema dividido de herramientas. El sistema busca unificar la gestión del inventario y el flujo de prestamos en una solución única, eficiente y escalable.
 
-
-
+Para consultar información de la solución propuesta junto a sus detalles técnicos, consultar [RFC](https://github.com/lyoss-usm/Plataforma-CdRS/blob/dev/RFC.md).
 
