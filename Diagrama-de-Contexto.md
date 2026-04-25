@@ -2,7 +2,11 @@
 <img alt="image" src="https://github.com/user-attachments/assets/5721775a-dc90-4dcd-8cff-b9f812e73466" />
 
 ## Actores
-> Describir actores y sus principales funciones...
+- **Estudiantes de la USM (sansanos)**: Publico general que navega por el catalogo y realiza solicitudes de préstamo.
+- **Staff Junior**: Voluntarios del club encargados de la atención presencial en el mesón durante las Juntas Masivas.
+- **Staff Senior**: Miembros con responsabilidades adicionales que gestionan tanto las juntas como los prestamos generales solicitados por la web.
+- **Directivo**: Administradores del sistema con control total sobre el inventario, moderación de usuarios y la configuración de permisos del staff.
 
 ## Sistemas Externos
-> Describir sistemas externos y sus principales funciones..
+- **BaaS Supabase**: Guarda los datos de inventario y administrativos, también maneja la autenticación.
+- **API BGG**: Proporciona información e imágenes sobre los juegos.
