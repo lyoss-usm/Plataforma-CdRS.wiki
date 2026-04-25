@@ -35,5 +35,5 @@ Junto a esto se le agrega que utilizar un *ecosistema* dividido con diferentes "
 ## Objetivo
 El propósito de este proyecto es desarrollar una **plataforma centralizada** que reemplace el actual ecosistema dividido de herramientas. El sistema busca unificar la gestión del inventario y el flujo de prestamos en una solución única, eficiente y escalable.
 
-Para consultar información de la solución propuesta junto a sus detalles técnicos, consultar [RFC](https://github.com/lyoss-usm/Plataforma-CdRS/blob/dev/RFC.md).
+Para consultar información de la solución propuesta junto a sus detalles técnicos, ver [RFC](https://github.com/lyoss-usm/Plataforma-CdRS/blob/main/RFC.md).
 
