@@ -12,8 +12,7 @@
 - **API BGG**: Proporciona información e imágenes sobre los juegos.
 
 ## Modelo de Dominio
-> En construccion..
-
+<img alt="D-2" src="https://github.com/user-attachments/assets/e45f0ae6-86cb-48a3-95ae-e3046830fcd3" />
 
 ## Diagrama de Estados
 
