@@ -2,4 +2,5 @@ En esta wiki encontraran artefactos y documentación adicionales. Los temas a tr
 - [Introducción](https://github.com/lyoss-usm/Plataforma-CdRS/wiki/Introduccion)
 - [Diagramas](https://github.com/lyoss-usm/Plataforma-CdRS/wiki/Diagramas)
 - [Modelo Base de Datos](https://github.com/lyoss-usm/Plataforma-CdRS/wiki/Modelo-Base-de-Datos)
+- [Flujos](https://github.com/lyoss-usm/Plataforma-CdRS/wiki/Flujos-del-Sistema)
 
