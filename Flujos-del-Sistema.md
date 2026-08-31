@@ -47,8 +47,10 @@ préstamo) ya pertenece al flujo de Préstamos General ([1.2](#12-préstamos-gen
 
 - El Juego solicitado tiene al menos un `Ejemplar` con `estadoEjemplar = 'En bodega'`.
 - El solicitante elige **el ejemplar concreto** (y la expansión, si aplica) antes de enviar.
-- El RUT del sansano **no** tiene una `Suspension` activa (si la tiene, el sistema rechaza la
-  solicitud; ver [3.4](#34-baneo-de-usuarios-temporal-y-permanente)).
+- El RUT del sansano **no** tiene una `Suspension` activa; si la tiene, **la capa de datos** rechaza
+  el `INSERT` de la `Solicitud` (policy RLS o trigger), no el formulario. Ver
+  [3.4](#34-baneo-de-usuarios-temporal-y-permanente) y
+  [#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7).
 - El formulario valida formato de RUT/ROL con dígito verificador, correo institucional, teléfono y
   el checkbox de Términos y Condiciones ([#4](https://github.com/lyoss-usm/Plataforma-CdRS/issues/4)).
 - **Paginación obligatoria** y filtros **server-side con debounce** (nunca traer todos los
@@ -81,9 +83,9 @@ sequenceDiagram
     U->>W: (12) Elige idEjemplar (obligatorio) e idExpansion (opcional)
     U->>W: (13) Completa formulario: contacto, fechaSeleccionada, términos
     W->>W: (14) Valida formato (RUT/ROL con dígito verificador, correo, teléfono)
-    W->>DB: (15) Verifica suspensión activa del RUT (idx_suspencion_sansano_fecha_fin)
+    W->>DB: (15) El INSERT de la Solicitud se evalúa contra una Suspension activa (policy RLS/trigger, idx_suspencion_sansano_fecha_fin) → rechazo si existe
     W->>DB: (16) Crea/actualiza el Sansano si no existe (createSansanoSchema)
-    W->>DB: (17) INSERT Solicitud → 'Pendiente' (idEjemplar, idExpansion?, fechaSeleccionada)
+    W->>DB: (17) INSERT Solicitud → 'Pendiente' (idEjemplar, idExpansion?, fechaSeleccionada, fechaSolicitud = now())
     DB-->>W: (18) Solicitud creada
     W-->>U: (19) Confirmación + botón deshabilitado (anti-duplicado)
 ```
@@ -111,6 +113,14 @@ sequenceDiagram
   juego/expansión solicitados.
 - No requiere autenticación: escribe con la anon key y políticas RLS de solo escritura acotadas a la
   creación de `Solicitud` ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7)).
+- **Baneo en la capa de datos**: el rechazo por `Suspension` activa se aplica en el `INSERT` de la
+  `Solicitud` (policy RLS o trigger), no como validación del cliente; la UI únicamente comunica el
+  rechazo ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7),
+  [#21](https://github.com/lyoss-usm/Plataforma-CdRS/issues/21)).
+- **Validación ya implementada en la DB**: el trigger `fn_validar_solicitud` exige que el
+  `idEjemplar` corresponda a un `'Juego base'` y que, si se pide expansión, esta sea del mismo juego
+  base; el formulario no repite esa regla (Supabase decide rechazar el `INSERT`). Complementa al
+  `CHECK chk_juego_base_expansion` sobre `Juego` (ver [2.1](#21-creaciónedición-de-un-juego-y-ejemplar)).
 - El botón de envío queda **deshabilitado** tras el envío exitoso ([#4](https://github.com/lyoss-usm/Plataforma-CdRS/issues/4)).
 
 ### Referencias
