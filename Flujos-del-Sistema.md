@@ -31,8 +31,101 @@ el flujo humano descrito en [Introducción](https://github.com/lyoss-usm/Platafo
 ahora con los estados y transiciones del [Modelo de Datos](https://github.com/lyoss-usm/Plataforma-CdRS/wiki/Modelo-Base-de-Datos).
 
 ## 1.1 Solicitudes Web
+
+Es el **canal de entrada** del préstamo por la web: el sansano, sin iniciar sesión, recorre el
+catálogo ([#3](https://github.com/lyoss-usm/Plataforma-CdRS/issues/3)), **elige un ejemplar
+disponible** y completa el formulario ([#4](https://github.com/lyoss-usm/Plataforma-CdRS/issues/4)).
+Su único efecto es crear una `Solicitud` en estado **Pendiente**; atenderla (convertirla en
+préstamo) ya pertenece al flujo de Préstamos General ([1.2](#12-préstamos-general)).
+
+### Participantes
+
+- **Sansano (público)**: navega el catálogo, elige ejemplar(es) y envía el formulario.
+- **Sistema**: Supabase (base de datos).
+
+### Precondiciones
+
+- El Juego solicitado tiene al menos un `Ejemplar` con `estadoEjemplar = 'En bodega'`.
+- El solicitante elige **el ejemplar concreto** (y la expansión, si aplica) antes de enviar.
+- El RUT del sansano **no** tiene una `Suspension` activa (si la tiene, el sistema rechaza la
+  solicitud; ver [3.4](#34-baneo-de-usuarios-temporal-y-permanente)).
+- El formulario valida formato de RUT/ROL con dígito verificador, correo institucional, teléfono y
+  el checkbox de Términos y Condiciones ([#4](https://github.com/lyoss-usm/Plataforma-CdRS/issues/4)).
+- **Paginación obligatoria** y filtros **server-side con debounce** (nunca traer todos los
+  registros, ni golpear la DB en cada carácter).
+
+### Flujo
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Sansano (web)
+    participant W as Web pública (catálogo #3 / formulario #4)
+    participant DB as Supabase
+
+    U->>W: (1) Carga la 1ª página de Juegos (todos, con su indicador de disponibilidad)
+    W->>DB: (2) SELECT "Juego" paginado + disponibilidad derivada (EXISTS de Ejemplar 'En bodega')
+    DB-->>W: (3) Página N de Juegos + "hay más"
+    opt Scroll / "Cargar más"
+        W->>DB: (4) SELECT de la siguiente página
+        DB-->>W: (5) Siguientes Juegos
+    end
+    opt Filtros (nombre, jugadores, categoría, ...)
+        U->>W: (6) Escribe/selecciona filtros
+        W->>DB: (7) SELECT filtrado + paginado (debounce ~300ms, nombreJuego ILIKE + unaccent)
+        DB-->>W: (8) Página filtrada
+    end
+    U->>W: (9) Selecciona un Juego → abre el selector de ejemplares disponibles
+    W->>DB: (10) SELECT copias 'En bodega' del Juego (y de la Expansión si aplica)
+    DB-->>W: (11) Copias disponibles
+    U->>W: (12) Elige idEjemplar (obligatorio) e idExpansion (opcional)
+    U->>W: (13) Completa formulario: contacto, fechaSeleccionada, términos
+    W->>W: (14) Valida formato (RUT/ROL con dígito verificador, correo, teléfono)
+    W->>DB: (15) Verifica suspensión activa del RUT (idx_suspencion_sansano_fecha_fin)
+    W->>DB: (16) Crea/actualiza el Sansano si no existe (createSansanoSchema)
+    W->>DB: (17) INSERT Solicitud → 'Pendiente' (idEjemplar, idExpansion?, fechaSeleccionada)
+    DB-->>W: (18) Solicitud creada
+    W-->>U: (19) Confirmación + botón deshabilitado (anti-duplicado)
+```
+
+### Transiciones de estado involucradas
+
+| Entidad | Transición |
+|---|---|
+| `Solicitud.estadoSolicitud` | → Pendiente (aquí solo nace; Aprobada/Rechazada/Vencida se ven en 1.2) |
+| `Ejemplar.estadoEjemplar` | Sin cambios (sigue 'En bodega' hasta que el préstamo se realiza) |
+
+### Notas
+
+- **Catálogo paginado**: se listan TODOS los Juegos con su indicador de disponibilidad
+  (`EXISTS` de un Ejemplar 'En bodega', apoyado en el índice `idx_ejemplar_juego_estado`). Nunca se
+  sirve una operación que devuelva todos los registros de golpe (`max_rows = 1000` de la API actúa
+  de tope duro).
+- **Filtros server-side con debounce**: nombre (`ILIKE` + `unaccent`, insensible a mayúsculas y
+  acentos) y propiedades combinables; el debounce evita una petición por cada carácter.
+- **Selección de ejemplar**: el selector solo muestra copias `'En bodega'`. La `Solicitud` guarda
+  el `idEjemplar` elegido (y el `idExpansion` opcional), no un "cualquier copia".
+- **Concurrencia (race)**: una `Solicitud` Pendiente **no reserva** el ejemplar; varios usuarios
+  pueden elegir la misma copia. Eso se resuelve al atender ([1.2](#12-préstamos-general)): el Staff que
+  procesa la solicitud puede **cambiar el ejemplar** y **ver todas las copias** del
+  juego/expansión solicitados.
+- No requiere autenticación: escribe con la anon key y políticas RLS de solo escritura acotadas a la
+  creación de `Solicitud` ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7)).
+- El botón de envío queda **deshabilitado** tras el envío exitoso ([#4](https://github.com/lyoss-usm/Plataforma-CdRS/issues/4)).
+
+### Referencias
+
+Issues [#3](https://github.com/lyoss-usm/Plataforma-CdRS/issues/3) (Catálogo),
+[#4](https://github.com/lyoss-usm/Plataforma-CdRS/issues/4) (Formulario de solicitud),
+[#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7) (Auth/RLS),
+[#18](https://github.com/lyoss-usm/Plataforma-CdRS/issues/18) (Cambio de ejemplar al atender),
+[#21](https://github.com/lyoss-usm/Plataforma-CdRS/issues/21) (Suspensiones) y maquetas de
+[#23](https://github.com/lyoss-usm/Plataforma-CdRS/issues/23).
+
 ## 1.2 Préstamos General
+
 ## 1.3 Préstamo en Juntas Masivas (Cajero)
+
 ## 1.4 Devolución y Revisión
 
 # 2. Flujos de Inventario
@@ -45,8 +138,11 @@ responsabilidades vigente: **el proxy BGG escribe/enriquece**, **Supabase Storag
 `"Juego".pathImagen`.
 
 ## 2.1 Creación/Edición de un Juego y Ejemplar
+
 ## 2.2 Auto-completado desde BGG
+
 ## 2.3 Juegos Externos
+
 ## 2.4 Lectura y Despliegue de Catálogo
 
 # 3. Flujos de Administración (Usuarios y Moderación)
@@ -57,8 +153,11 @@ permanente de usuarios. Se respaldan en el [Modelo de Datos](https://github.com/
 (`Cargo`, `Permiso` y `Suspension`) y en las políticas de Row Level Security descritas en el Core.
 
 ## 3.1 Gestión de Usuarios del Staff
+
 ## 3.2 Invitación y Alta de nuevo Staff
+
 ## 3.3 Permisos por rol
+
 ## 3.4 Baneo de Usuarios (temporal y permanente)
 
 # 4. Flujos de Datos (Exportables)
@@ -68,4 +167,5 @@ la exportación a CSV para análisis con herramientas como NumPy/Pandas y las m�
 panel. Reutilizan la misma información de las secciones 1 y 3 sin escribir sobre ella.
 
 ## 4.1 Exportación de Datos a CSV
+
 ## 4.2 Métricas Rápidas (dashboard)
