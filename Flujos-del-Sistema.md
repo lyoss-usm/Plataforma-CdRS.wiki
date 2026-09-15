@@ -33,20 +33,26 @@ ahora con los estados y transiciones del [Modelo de Datos](https://github.com/ly
 ## 1.1 Solicitudes Web
 
 Es el **canal de entrada** del préstamo por la web: el sansano, sin iniciar sesión, recorre el
-catálogo ([#3](https://github.com/lyoss-usm/Plataforma-CdRS/issues/3)), **elige un ejemplar
-disponible** y completa el formulario ([#4](https://github.com/lyoss-usm/Plataforma-CdRS/issues/4)).
-Su único efecto es crear una `Solicitud` en estado **Pendiente**; atenderla (convertirla en
-préstamo) ya pertenece al flujo de Préstamos General ([1.2](#12-préstamos-general)).
+catálogo ([#3](https://github.com/lyoss-usm/Plataforma-CdRS/issues/3)), elige un **Juego** del
+catálogo (los juegos base y las expansiones se listan y se solicitan igual) y completa el formulario
+([#4](https://github.com/lyoss-usm/Plataforma-CdRS/issues/4)). El sistema **asigna por defecto** el
+ejemplar disponible al crear la `Solicitud`; el sansano **no elige la copia concreta**. Su único
+efecto es crear una `Solicitud` en estado **Pendiente**; atenderla (convertirla en préstamo) ya
+pertenece al flujo de Préstamos General ([1.2](#12-préstamos-general)).
 
 ### Participantes
 
-- **Sansano (público)**: navega el catálogo, elige ejemplar(es) y envía el formulario.
+- **Sansano (público)**: navega el catálogo, elige un Juego (juego base o expansión, se listan igual)
+  y envía el formulario; no elige la copia concreta.
 - **Sistema**: Supabase (base de datos).
 
 ### Precondiciones
 
-- El Juego solicitado tiene al menos un `Ejemplar` con `estadoEjemplar = 'En bodega'`.
-- El solicitante elige **el ejemplar concreto** (y la expansión, si aplica) antes de enviar.
+- El Juego solicitado tiene al menos un `Ejemplar` con `estadoEjemplar = 'En bodega'`; idealmente
+  también `estadoCompletitud = 'Completo'` (si solo quedan copias `'Incompleto'` disponibles, el
+  flujo deriva al caso de coordinación por correo).
+- El sansano elige un **Juego** del catálogo (juego base o expansión); la copia (`idEjemplar`) la
+  asigna el **servidor** al crear la solicitud (asignación por defecto, ver Notas).
 - El RUT del sansano **no** tiene una `Suspension` activa; si la tiene, **la capa de datos** rechaza
   el `INSERT` de la `Solicitud` (policy RLS o trigger), no el formulario. Ver
   [3.4](#34-baneo-de-usuarios-temporal-y-permanente) y
@@ -77,17 +83,21 @@ sequenceDiagram
         W->>DB: (7) SELECT filtrado + paginado (debounce ~300ms, nombreJuego ILIKE + unaccent)
         DB-->>W: (8) Página filtrada
     end
-    U->>W: (9) Selecciona un Juego → abre el selector de ejemplares disponibles
-    W->>DB: (10) SELECT copias 'En bodega' del Juego (y de la Expansión si aplica)
-    DB-->>W: (11) Copias disponibles
-    U->>W: (12) Elige idEjemplar (obligatorio) e idExpansion (opcional)
-    U->>W: (13) Completa formulario: contacto, fechaSeleccionada, términos
-    W->>W: (14) Valida formato (RUT/ROL con dígito verificador, correo, teléfono)
-    W->>DB: (15) El INSERT de la Solicitud se evalúa contra una Suspension activa (policy RLS/trigger, idx_suspencion_sansano_fecha_fin) → rechazo si existe
-    W->>DB: (16) Crea/actualiza el Sansano si no existe (createSansanoSchema)
-    W->>DB: (17) INSERT Solicitud → 'Pendiente' (idEjemplar, idExpansion?, fechaSeleccionada, fechaSolicitud = now())
-    DB-->>W: (18) Solicitud creada
-    W-->>U: (19) Confirmación + botón deshabilitado (anti-duplicado)
+    U->>W: (9) Selecciona un Juego del catálogo (juego base o expansión, con su indicador de disponibilidad)
+    U->>W: (10) Completa formulario: contacto, fechaSeleccionada, términos
+    W->>W: (11) Valida formato (RUT/ROL con dígito verificador, correo, teléfono)
+    W->>DB: (12) El INSERT de la Solicitud se evalúa contra una Suspension activa (policy RLS/trigger, idx_suspencion_sansano_fecha_fin) → rechazo si existe
+    W->>DB: (13) Crea/actualiza el Sansano si no existe (createSansanoSchema)
+    W->>DB: (14) Asigna la copia por defecto (RPC/trigger: Ejemplar 'En bodega' y 'Completo', FOR UPDATE SKIP LOCKED)
+    alt Hay copia 'Completo' disponible
+        W->>DB: (15) INSERT Solicitud → 'Pendiente' (idEjemplar asignado, fechaSeleccionada, fechaSolicitud = now())
+        DB-->>W: (16) Solicitud creada
+        W-->>U: (17) Confirmación + botón deshabilitado (anti-duplicado)
+    else Solo quedan copias 'En bodega' pero 'Incompleto'
+        W->>DB: (18) INSERT Solicitud → 'Pendiente' (copia disponible asignada, marcada para coordinación)
+        DB-->>W: (19) Solicitud creada (pendiente de coordinación)
+        W-->>U: (20) "Recibimos tu solicitud, el Club de Rol te contactará para coordinar el préstamo"
+    end
 ```
 
 ### Transiciones de estado involucradas
@@ -105,22 +115,32 @@ sequenceDiagram
   de tope duro).
 - **Filtros server-side con debounce**: nombre (`ILIKE` + `unaccent`, insensible a mayúsculas y
   acentos) y propiedades combinables; el debounce evita una petición por cada carácter.
-- **Selección de ejemplar**: el selector solo muestra copias `'En bodega'`. La `Solicitud` guarda
-  el `idEjemplar` elegido (y el `idExpansion` opcional), no un "cualquier copia".
-- **Concurrencia (race)**: una `Solicitud` Pendiente **no reserva** el ejemplar; varios usuarios
-  pueden elegir la misma copia. Eso se resuelve al atender ([1.2](#12-préstamos-general)): el Staff que
-  procesa la solicitud puede **cambiar el ejemplar** y **ver todas las copias** del
-  juego/expansión solicitados.
+- **Asignación por defecto (server-side)**: el sansano **no elige la copia** en el formulario; al
+  crear la `Solicitud`, el servidor asigna automáticamente un `Ejemplar` `'En bodega'` del Juego
+  elegido (idealmente `'Completo'`). La selección es **atómica** (una función/RPC con `FOR UPDATE
+  SKIP LOCKED`) para que dos solicitudes simultáneas no reciban la misma copia. La `Solicitud` guarda
+  ese `idEjemplar` asignado, no un "cualquier copia".
+- **Concurrencia**: la asignación atómica evita que dos `Solicitud` Pendientes nazcan con la misma
+  copia. Aun así, la copia asignada puede dejar de estar disponible al momento de atender (se prestó
+  por otro canal o pasó a revisión); en ese caso el Staff la **reasigna** en
+  [1.2](#12-préstamos-general) (fallback, no la mecánica normal).
+- **Copias defectuosas (coordinación por correo)**: si el Juego solo tiene copias `'En bodega'` pero
+  `'Incompleto'`, la `Solicitud` nace **Pendiente** igual y la UI comunica que el Club de Rol
+  contactará al solicitante. El **Staff** es responsable de **enviar el correo** con los datos de la
+  solicitud para acordar el préstamo (coordinación manual; el envío automatizado queda fuera del MVP
+  y es "futuro" según el RFC).
 - No requiere autenticación: escribe con la anon key y políticas RLS de solo escritura acotadas a la
   creación de `Solicitud` ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7)).
 - **Baneo en la capa de datos**: el rechazo por `Suspension` activa se aplica en el `INSERT` de la
   `Solicitud` (policy RLS o trigger), no como validación del cliente; la UI únicamente comunica el
   rechazo ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7),
   [#21](https://github.com/lyoss-usm/Plataforma-CdRS/issues/21)).
-- **Validación ya implementada en la DB**: el trigger `fn_validar_solicitud` exige que el
-  `idEjemplar` corresponda a un `'Juego base'` y que, si se pide expansión, esta sea del mismo juego
-  base; el formulario no repite esa regla (Supabase decide rechazar el `INSERT`). Complementa al
-  `CHECK chk_juego_base_expansion` sobre `Juego` (ver [2.1](#21-creaciónedición-de-un-juego-y-ejemplar)).
+- **Validación en la DB (a revisar)**: el trigger `fn_validar_solicitud` aún exige que el
+  `idEjemplar` corresponda a un `'Juego base'` y que, si se acompaña de `idExpansion`, esta sea del
+  mismo juego base. Con el catálogo unificado (una expansión se solicita como cualquier Juego), esa
+  restricción queda **pendiente de ajuste** para permitir solicitar una expansión directamente.
+  Complementa al `CHECK chk_juego_base_expansion` sobre `Juego` (ver
+  [2.1](#21-creaciónedición-de-un-juego-y-ejemplar)).
 - El botón de envío queda **deshabilitado** tras el envío exitoso ([#4](https://github.com/lyoss-usm/Plataforma-CdRS/issues/4)).
 
 ### Referencias
@@ -128,7 +148,7 @@ sequenceDiagram
 Issues [#3](https://github.com/lyoss-usm/Plataforma-CdRS/issues/3) (Catálogo),
 [#4](https://github.com/lyoss-usm/Plataforma-CdRS/issues/4) (Formulario de solicitud),
 [#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7) (Auth/RLS),
-[#18](https://github.com/lyoss-usm/Plataforma-CdRS/issues/18) (Cambio de ejemplar al atender),
+[#18](https://github.com/lyoss-usm/Plataforma-CdRS/issues/18) (Reasignación de la copia al atender),
 [#21](https://github.com/lyoss-usm/Plataforma-CdRS/issues/21) (Suspensiones) y maquetas de
 [#23](https://github.com/lyoss-usm/Plataforma-CdRS/issues/23).
 
@@ -137,8 +157,9 @@ Issues [#3](https://github.com/lyoss-usm/Plataforma-CdRS/issues/3) (Catálogo),
 Es el flujo **canal presencial/base** que convierte en préstamo real lo que nace como `Solicitud`
 Pendiente en [1.1](#11-solicitudes-web) (o lo descarta). Lo ejecuta el **Staff Senior/Directivo** desde
 `/admin/solicitudes`; al atender, el sistema cambia automáticamente el estado del juego a **Prestado**
-([#18](https://github.com/lyoss-usm/Plataforma-CdRS/issues/18)). Aquí también se resuelve la
-**concurrencia (race)** de la copia elegida en la web: el staff puede **reasignar un ejemplar**.
+([#18](https://github.com/lyoss-usm/Plataforma-CdRS/issues/18)). Aquí el Staff puede **reasignar la
+copia** (fallback) si la asignada por defecto en [1.1](#11-solicitudes-web) ya no está disponible al
+momento de atender.
 
 ### Participantes
 
@@ -152,7 +173,8 @@ Pendiente en [1.1](#11-solicitudes-web) (o lo descarta). Lo ejecuta el **Staff S
   `/admin/*` y las políticas RLS restringen el acceso ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7)).
 - Existe una `Solicitud` en estado **Pendiente** y su `fechaSeleccionada` es la fecha de retiro
   agendada; si ya pasó, quedó **Vencida** y no se atiende.
-- El ejemplar solicitado (o el que se elija al reasignar) está **`'En bodega'`**.
+- El ejemplar asignado en [1.1](#11-solicitudes-web) (o el que elija el Staff al reasignar) está
+  **`'En bodega'`**.
 - El RUT del sansano **no** tiene una `Suspension` vigente al momento de atender ([3.4](#34-baneo-de-usuarios-temporal-y-permanente)).
 
 ### Flujo
@@ -173,14 +195,14 @@ sequenceDiagram
         DB-->>W: (6) Página filtrada
     end
     S->>W: (7) Abre el detalle de una Solicitud Pendiente
-    W->>DB: (8) SELECT datos del sansano + juego y ejemplar(es) solicitados
-    DB-->>W: (9) Detalle + demás copias 'En bodega' del mismo juego/expansión
-    opt Copia original ya no disponible (race de 1.1)
-        S->>W: (10) Reasigna idEjemplar / idExpansion por otra copia 'En bodega'
+    W->>DB: (8) SELECT datos del sansano + el Juego y su copia asignada
+    DB-->>W: (9) Detalle + demás copias 'En bodega' del mismo Juego
+    opt Copia asignada ya no disponible (fallback)
+        S->>W: (10) Reasigna el idEjemplar por otra copia 'En bodega'
     end
     S->>W: (11) Decide **atender** o **descartar**
     alt Atender
-        W->>DB: (12) Transacción: Solicitud → 'Aprobada', Ejemplar base y expansión → 'Prestado', INSERT Prestamo 'Activo' (fechaRetiro, rutPrestador)
+        W->>DB: (12) Transacción: Solicitud → 'Aprobada', Ejemplar → 'Prestado', INSERT Prestamo 'Activo' (fechaRetiro, rutPrestador)
         DB-->>W: (13) Préstamo creado
         W-->>S: (14) Confirmación, la solicitud sale de Pendiente
     else Descartar
@@ -197,16 +219,17 @@ sequenceDiagram
 | Entidad | Transición |
 |---|---|
 | `Solicitud.estadoSolicitud` | Pendiente → **Aprobada** (atendida) / **Rechazada** (descartada) / **Vencida** (automática, no se retiró el día agendado) |
-| `Ejemplar.estadoEjemplar` | `'En bodega'` → **`'Prestado'`** (la copia base y la expansión, si aplica) |
+| `Ejemplar.estadoEjemplar` | `'En bodega'` → **`'Prestado'`** (la copia solicitada) |
 | `Prestamo.estadoPrestamo` | Nace en **`'Activo'`** con `fechaRetiro` y `rutPrestador`; Devuelto/Cerrado se ven en [1.4](#14-devolución-y-revisión) |
 
 ### Notas
 
 - **Solo Senior/Directivo** atienden solicitudes web; el Junior queda limitado a junta
   ([3.3](#33-permisos-por-rol), [#18](https://github.com/lyoss-usm/Plataforma-CdRS/issues/18)).
-- **Reasignación de ejemplar**: resuelve la race de [1.1](#11-solicitudes-web); nadie "reserva" la copia
-  al solicitar, por lo que al atender se puede confirmar/cambiar por otra copia `'En bodega'` del
-  mismo juego/expansión.
+- **Reasignación de ejemplar (fallback)**: la copia se asigna al crear la `Solicitud` en
+  [1.1](#11-solicitudes-web). Si al atender esa copia ya no está `'En bodega'` (se prestó por otro
+  canal o pasó a revisión), el Staff la reemplaza por otra copia `'En bodega'` del mismo Juego. No es
+  la mecánica normal del flujo.
 - **`tipoDocumento` = NULL**: en préstamos generales no se retiene documento físico (el solicitante
   se identifica por RUT/ROL); el documento (Carnet/TNE/TUI/Otro) aplica solo al flujo de junta
   ([1.3](#13-préstamo-en-juntas-masivas-cajero)).
@@ -226,7 +249,198 @@ Issues [#18](https://github.com/lyoss-usm/Plataforma-CdRS/issues/18) (Gestión d
 
 ## 1.3 Préstamo en Juntas Masivas (Cajero)
 
+Es el flujo del **mesón en Juntas Masivas / Nerdonomicon**: una interfaz tipo "punto de venta"
+**mobile-first** para registrar préstamos y devoluciones en segundos
+([#17](https://github.com/lyoss-usm/Plataforma-CdRS/issues/17)). A diferencia de
+[1.1](#11-solicitudes-web), no hay solicitud previa del sansano: el **Staff (Junior)** escanea/ingresa
+el `idEjemplar`, identifica al solicitante por su documento y el sistema crea la `Solicitud` y el
+`Prestamo` en una sola transacción. Todo préstamo igual pasa por una `Solicitud` (único puente hacia
+el `Ejemplar`): aquí nace ya **Aprobada** porque el ejemplar se retira de inmediato.
+
+### Participantes
+
+- **Staff (Junior, y Senior/Directivo en junta)**: cajero que atiende en el mesón, escanea el código
+  y registra al solicitante.
+- **Sansano (presencial)**: se presenta con su documento de identificación y pide un juego.
+- **Sistema**: Supabase — validaciones en la capa de datos y transacción
+  `Solicitud` + `Ejemplar` + `Prestamo`.
+
+### Precondiciones
+
+- Staff autenticado con rol que permita préstamos de **junta** (Junior, Senior o Directivo); el guard
+  de `/admin/*` y las políticas RLS restringen el acceso ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7),
+  [3.3](#33-permisos-por-rol)).
+- El ejemplar buscado/escaneado existe y está **`'En bodega'`** (y completo).
+- El solicitante **no** tiene una `Suspension` vigente; la capa de datos rechaza el registro
+  ([#21](https://github.com/lyoss-usm/Plataforma-CdRS/issues/21), [3.4](#34-baneo-de-usuarios-temporal-y-permanente)).
+- Identificación del solicitante por **documento** (Carnet/TNE/TUI/Otro) o RUT.
+- Terminal móvil del mesón con respuesta **< 2 segundos** (RFC).
+
+### Flujo
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor S as Staff (Cajero)
+    participant W as Panel cajero (Préstamos Juntas #17)
+    participant DB as Supabase
+
+    S->>W: (1) Entra al modo Juntas (guard: sesión + rol)
+    opt Buscar/identificar el ejemplar
+        S->>W: (2) Escanea el QR o escribe el idEjemplar
+        W->>DB: (3) SELECT Ejemplar + Juego por idEjemplar (idx_ejemplar_juego_estado)
+        DB-->>W: (4) Ficha del juego (disponibilidad 'En bodega', detalle y completitud)
+        opt Código inexistente o ejemplar no disponible
+            W-->>S: (5) Aviso visual (no disponible, perdido, pendiente de revisión, etc.)
+        end
+    end
+    S->>W: (6) Identifica al solicitante (RUT o búsqueda por documento)
+    W->>DB: (7) SELECT Sansano por rutSansano, crea si no existe (createSansanoSchema, idCargo NULL)
+    W->>DB: (8) Verifica Suspension activa del RUT (idx_suspencion_sansano_fecha_fin) → rechazo si existe
+    DB-->>W: (9) Solicitud válida, no suspendido
+    S->>W: (10) Retiene documento y crea el préstamo
+    W->>DB: (11) Transacción: INSERT Solicitud → 'Aprobada' (fechaSeleccionada = hoy), Ejemplar → 'Prestado', INSERT Prestamo 'Activo' (tipoDocumento, rutPrestador)
+    DB-->>W: (12) Préstamo activo creado
+    W-->>S: (13) Préstamo iniciado (visible en la ficha del juego)
+    opt Cambiar de juego al instante
+        S->>W: (14) Debe terminar el préstamo actual antes de prestar otro juego
+        W->>DB: (15) UPDATE Prestamo → 'Devuelto' + fechaDevolucion (rutReceptor), Ejemplar → 'Para revisar'
+        DB-->>W: (16) Préstamo devuelto, ejemplar 'Para revisar' (quedará 'En bodega' tras la revisión, ver 1.4)
+        S->>W: (17) Repite desde el paso (2) con el nuevo juego
+    end
+```
+
+> [!NOTE]
+> **Cambio rápido de juego**: al terminar el préstamo en el mesón (paso 15) el ejemplar **no** vuelve
+> de inmediato a `'En bodega'`: pasa a **`'Para revisar'`** y recién tras la revisión de completitud
+> del Club de Rol queda disponible (ver [1.4](#14-devolución-y-revisión)).
+
+### Transiciones de estado involucradas
+
+| Entidad | Transición |
+|---|---|
+| `Solicitud.estadoSolicitud` | Nace **`'Aprobada'`** en el registro presencial (el ejemplar ya se retiró) |
+| `Ejemplar.estadoEjemplar` | `'En bodega'` → **`'Prestado'`**; al terminar pasa a **`'Para revisar'`** y la revisión lo deja `'En bodega'` ([1.4](#14-devolución-y-revisión)) |
+| `Prestamo.estadoPrestamo` | Nace en **`'Activo'`** con `tipoDocumento` y `rutPrestador`; pasa a `'Devuelto'` al terminar |
+
+### Notas
+
+- **Elección de la copia (presencial)**: el mesón escanea/elige la copia **física** (`idEjemplar` del
+  QR); no hay selector de copias. Si solo queda una copia `'Incompleto'`, el Staff lo comunica en el
+  momento y decide (no aplica el correo de coordinación de [1.1](#11-solicitudes-web)).
+- **Identificación por documento**: a diferencia del préstamo general ([1.2](#12-préstamos-general)),
+  donde `tipoDocumento` es `NULL`, en junta el mesón retiene un documento físico
+  (Carnet/TNE/TUI/Otro) que queda guardado en el `Prestamo`.
+- **`idEjemplar` gestionado como QR**: se ingresa escaneando el código o a mano; la búsqueda se apoya
+  en `idx_ejemplar_juego_estado`.
+- **Junior habilitado**: es su flujo principal (rol con solo préstamos de junta); Senior y Directivo
+  también lo operan. Ver [3.3](#33-permisos-por-rol).
+- **Alta inmediata del solicitante**: si el sansano no existe, el cajero lo crea en el momento
+  (`createSansanoSchema`, sin `idCargo`) para no frenar la fila del mesón.
+- **Baneo también presencial**: la `Suspension` vigente bloquea el registro en el mesón
+  ([#21](https://github.com/lyoss-usm/Plataforma-CdRS/issues/21)), igual que en la web.
+- **Cambio de juego al instante** ([#17](https://github.com/lyoss-usm/Plataforma-CdRS/issues/17)):
+  terminar el préstamo actual y empezar otro; el ejemplar queda `'Para revisar'` y tras la revisión
+  vuelve a `'En bodega'` (ver nota ***NOTE*** de arriba y [1.4](#14-devolución-y-revisión)).
+- **Rendimiento**: la operación entera debe ejecutarse en menos de 2 segundos (RFC), priorizando la
+  experiencia mobile del mesón.
+
+### Referencias
+
+Issues [#17](https://github.com/lyoss-usm/Plataforma-CdRS/issues/17) (Gestión de préstamos presenciales),
+[#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7) (Auth/RLS),
+[#21](https://github.com/lyoss-usm/Plataforma-CdRS/issues/21) (Suspensiones),
+[#16](https://github.com/lyoss-usm/Plataforma-CdRS/issues/16) (épica administrativa) y maqueta de
+[#24](https://github.com/lyoss-usm/Plataforma-CdRS/issues/24). El registro directo de usuarios en el
+panel proviene del RFC (Requisitos Funcionales, sección Administrativo).
+
 ## 1.4 Devolución y Revisión
+
+Cierra el ciclo del préstamo: el sansano devuelve el juego, el Staff registra la **devolución** y la
+**revisión de completitud** decide cuándo el ejemplar vuelve a estar disponible. Aplica tanto a
+préstamos generales ([1.2](#12-préstamos-general)) como de junta
+([1.3](#13-préstamo-en-juntas-masivas-cajero)). El modelo separa dos momentos en `Prestamo`:
+**`'Devuelto'`** (los ítems regresaron y quedan **pendientes de revisión**) y **`'Cerrado'`** (ítems
+revisados y proceso finalizado). Al devolverse, el ejemplar pasa de **`'Prestado'`** a
+**`'Para revisar'`** solo para **actualizar su completitud**; al finalizar la revisión **siempre**
+vuelve a `'En bodega'` (el retiro del inventario, si corresponde, es otro flujo de 2. Inventario).
+
+### Participantes
+
+- **Sansano**: devuelve el juego al club (mesón o bodega).
+- **Staff (Receptor)**: registra la devolución (`rutReceptor`, `fechaDevolucion`).
+- **Staff (Revisor / Inventario)**: cuenta los componentes y sella la revisión (`rutRevisor`,
+  `fechaRevision`); ver permisos en [3.3](#33-permisos-por-rol).
+
+### Precondiciones
+
+- Existe un `Prestamo` en **`'Activo'`** (o **`'Devuelto'`** pendiente de revisión).
+- El `Ejemplar` asociado está **`'Prestado'`**.
+- La devolución es **presencial**: el sansano entrega el juego físicamente al Staff.
+
+### Flujo
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Sa as Sansano
+    actor S as Staff (Receptor)
+    participant R as Revisor (Inventario)
+    participant W as Panel (Préstamos #17 / Inventario #19)
+    participant DB as Supabase
+
+    Sa->>S: (1) Devuelve el juego (presencial)
+    S->>W: (2) Abre el Préstamo 'Activo' (busca por QR del idEjemplar o rutSansano)
+    W->>DB: (3) SELECT Prestamo 'Activo' + Ejemplar (idx_prestamo_estado, idx_ejemplar_estado)
+    DB-->>W: (4) Préstamo y ejemplar 'Prestado'
+    S->>W: (5) Registra la devolución
+    W->>DB: (6) Transacción: Prestamo → 'Devuelto' (fechaDevolucion = now(), rutReceptor = S), Ejemplar → 'Para revisar'
+    DB-->>W: (7) Devuelto, ejemplar 'Para revisar' (pendiente de conteo)
+    R->>W: (8) Revisa la devolución (cuenta componentes contra el inventario del Juego)
+    W->>DB: (9) SELECT Prestamo 'Devuelto' + estadoCompletitud esperado del ejemplar
+    alt Completo
+        W->>DB: (10) Prestamo → 'Cerrado' (fechaRevision, rutRevisor), Ejemplar → 'En bodega', estadoCompletitud 'Completo'
+        DB-->>W: (11) Revisión OK, ejemplar disponible en bodega
+        W-->>R: (12) Inventario al día (disponible para nuevas solicitudes)
+    else Faltan piezas o dañado
+        W->>DB: (13) Prestamo → 'Cerrado' (fechaRevision), estadoCompletitud 'Incompleto' + comentarios, Ejemplar → 'En bodega'
+        DB-->>W: (14) Ejemplar en bodega marcado 'Incompleto' (la decisión de retirarlo se gestiona en 2. Inventario)
+        W-->>R: (15) Aviso de faltantes (baja/retiro en 2. Inventario)
+    end
+```
+
+### Transiciones de estado involucradas
+
+| Entidad | Transición |
+|---|---|
+| `Prestamo.estadoPrestamo` | `'Activo'` → **`'Devuelto'`** (recepción) → **`'Cerrado'`** (revisión) |
+| `Ejemplar.estadoEjemplar` | `'Prestado'` → **`'Para revisar'`** (devolución, para actualizar completitud); **`'Para revisar'`** → **`'En bodega'`** (revisión, siempre) |
+| `Ejemplar.estadoCompletitud` | Se actualiza en la revisión: **`'Completo'`** o **`'Incompleto'`** (con `comentarios`); el retiro del inventario, si corresponde, se gestiona en 2. Inventario |
+
+### Notas
+
+- **Recepción separada de la revisión**: al devolverse, `Prestamo` pasa a `'Devuelto'` y el ejemplar
+  a `'Para revisar'` **para actualizar su completitud**; al finalizar la revisión **siempre** vuelve a
+  `'En bodega'` (completo o incompleto) y cierra el préstamo (`'Cerrado'`). El `'Para revisar'` no
+  retiene el ejemplar: si se decide **retirar el juego del inventario**, eso es un flujo aparte
+  (2. Inventario), no parte de la devolución. Se guarda `fechaDevolucion`/`rutReceptor` y luego
+  `fechaRevision`/`rutRevisor`, cumpliéndose `fechaRetiro ≤ fechaDevolucion ≤ fechaRevision`
+  (validado por los tests del seed).
+- **Ritmo del mesón**: en junta ([1.3](#13-préstamo-en-juntas-masivas-cajero)) el ejemplar también
+  pasa por `'Para revisar'` → `'En bodega'` al terminar; la revisión puede resolverse al instante
+  (conteo rápido del mismo Staff) pero el estado se registra igual.
+- **Revisor distinto al receptor (ideal)**: separar a quien recibe de quien cuenta inventario reduce
+  el error humano; en el mesón pueden coincidir por velocidad.
+- **Otras salidas del ejemplar**: en la revisión también puede determinarse `'Perdido'` (no se
+  devolvió o se perdió) o `'Con su dueño'` (si `esExterno` y vuelve a su propietario); esos casos se
+  gestionan en [2.2](#22-juegos-externos) y la actividad de inventario en [2.4](#24-actividad-y-estadísticas).
+
+### Referencias
+
+Issue [#17](https://github.com/lyoss-usm/Plataforma-CdRS/issues/17) (devoluciones del cajero) y
+[#19](https://github.com/lyoss-usm/Plataforma-CdRS/issues/19) (Gestión de Inventario). El ciclo de
+vida con estados estrictos (En bodega, Prestado, "Por contar") proviene del RFC (Requisitos
+Funcionales, sección Administrativo).
 
 # 2. Flujos de Inventario
 
