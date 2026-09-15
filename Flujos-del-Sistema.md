@@ -134,6 +134,96 @@ Issues [#3](https://github.com/lyoss-usm/Plataforma-CdRS/issues/3) (Catálogo),
 
 ## 1.2 Préstamos General
 
+Es el flujo **canal presencial/base** que convierte en préstamo real lo que nace como `Solicitud`
+Pendiente en [1.1](#11-solicitudes-web) (o lo descarta). Lo ejecuta el **Staff Senior/Directivo** desde
+`/admin/solicitudes`; al atender, el sistema cambia automáticamente el estado del juego a **Prestado**
+([#18](https://github.com/lyoss-usm/Plataforma-CdRS/issues/18)). Aquí también se resuelve la
+**concurrencia (race)** de la copia elegida en la web: el staff puede **reasignar un ejemplar**.
+
+### Participantes
+
+- **Staff (Senior/Directivo)**: atendió la solicitud, confirma/cambia el ejemplar y crea el préstamo.
+- **Sansano (indirecto)**: su solicitud quedó Pendiente; debe presentarse el día agendado.
+- **Sistema**: Supabase — transición atómica de `Solicitud` + `Ejemplar` + `Prestamo`.
+
+### Precondiciones
+
+- Staff autenticado con rol **Senior o Directivo** (ver [3.3](#33-permisos-por-rol)); el guard de
+  `/admin/*` y las políticas RLS restringen el acceso ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7)).
+- Existe una `Solicitud` en estado **Pendiente** y su `fechaSeleccionada` es la fecha de retiro
+  agendada; si ya pasó, quedó **Vencida** y no se atiende.
+- El ejemplar solicitado (o el que se elija al reasignar) está **`'En bodega'`**.
+- El RUT del sansano **no** tiene una `Suspension` vigente al momento de atender ([3.4](#34-baneo-de-usuarios-temporal-y-permanente)).
+
+### Flujo
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor S as Staff (Senior/Directivo)
+    participant W as Panel admin (Solicitudes Web #18)
+    participant DB as Supabase
+
+    S->>W: (1) Entra a /admin/solicitudes (guard: sesión + rol)
+    W->>DB: (2) SELECT "Solicitud" paginado + filtro por estado (idx_solicitud_estado_fecha_seleccionada)
+    DB-->>W: (3) Página N de solicitudes + "hay más"
+    opt Filtro por estado (Pendiente/Aprobada/Rechazada/Vencida)
+        S->>W: (4) Selecciona estado
+        W->>DB: (5) SELECT filtrado + paginado
+        DB-->>W: (6) Página filtrada
+    end
+    S->>W: (7) Abre el detalle de una Solicitud Pendiente
+    W->>DB: (8) SELECT datos del sansano + juego y ejemplar(es) solicitados
+    DB-->>W: (9) Detalle + demás copias 'En bodega' del mismo juego/expansión
+    opt Copia original ya no disponible (race de 1.1)
+        S->>W: (10) Reasigna idEjemplar / idExpansion por otra copia 'En bodega'
+    end
+    S->>W: (11) Decide **atender** o **descartar**
+    alt Atender
+        W->>DB: (12) Transacción: Solicitud → 'Aprobada', Ejemplar base y expansión → 'Prestado', INSERT Prestamo 'Activo' (fechaRetiro, rutPrestador)
+        DB-->>W: (13) Préstamo creado
+        W-->>S: (14) Confirmación, la solicitud sale de Pendiente
+    else Descartar
+        W->>DB: (15) UPDATE Solicitud → 'Rechazada'
+        DB-->>W: (16) Resultado
+    end
+    opt Vencimiento automático
+        DB->>DB: (17) Pasa a 'Vencida' las Pendientes con fechaSeleccionada < hoy (idx_solicitud_estado_fecha_seleccionada)
+    end
+```
+
+### Transiciones de estado involucradas
+
+| Entidad | Transición |
+|---|---|
+| `Solicitud.estadoSolicitud` | Pendiente → **Aprobada** (atendida) / **Rechazada** (descartada) / **Vencida** (automática, no se retiró el día agendado) |
+| `Ejemplar.estadoEjemplar` | `'En bodega'` → **`'Prestado'`** (la copia base y la expansión, si aplica) |
+| `Prestamo.estadoPrestamo` | Nace en **`'Activo'`** con `fechaRetiro` y `rutPrestador`; Devuelto/Cerrado se ven en [1.4](#14-devolución-y-revisión) |
+
+### Notas
+
+- **Solo Senior/Directivo** atienden solicitudes web; el Junior queda limitado a junta
+  ([3.3](#33-permisos-por-rol), [#18](https://github.com/lyoss-usm/Plataforma-CdRS/issues/18)).
+- **Reasignación de ejemplar**: resuelve la race de [1.1](#11-solicitudes-web); nadie "reserva" la copia
+  al solicitar, por lo que al atender se puede confirmar/cambiar por otra copia `'En bodega'` del
+  mismo juego/expansión.
+- **`tipoDocumento` = NULL**: en préstamos generales no se retiene documento físico (el solicitante
+  se identifica por RUT/ROL); el documento (Carnet/TNE/TUI/Otro) aplica solo al flujo de junta
+  ([1.3](#13-préstamo-en-juntas-masivas-cajero)).
+- **Transición atómica**: `Solicitud→Aprobada` + `Ejemplar→Prestado` + `INSERT Prestamo` se ejecutan
+  en una sola transacción para no dejar estados a medias.
+- **Paginación y filtros** por estado de la solicitud (criterios de [#18](https://github.com/lyoss-usm/Plataforma-CdRS/issues/18)); se apoya en
+  `idx_solicitud_estado_fecha_seleccionada`.
+- El **cambio de estado del juego a Prestado es automático** al atender (criterio de
+  [#18](https://github.com/lyoss-usm/Plataforma-CdRS/issues/18)), no una edición manual del staff.
+
+### Referencias
+
+Issues [#18](https://github.com/lyoss-usm/Plataforma-CdRS/issues/18) (Gestión de solicitudes web),
+[#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7) (Auth/RLS), [#3](https://github.com/lyoss-usm/Plataforma-CdRS/issues/3)/
+[#4](https://github.com/lyoss-usm/Plataforma-CdRS/issues/4) (origen del flujo) y maqueta de
+[#24](https://github.com/lyoss-usm/Plataforma-CdRS/issues/24).
+
 ## 1.3 Préstamo en Juntas Masivas (Cajero)
 
 ## 1.4 Devolución y Revisión
