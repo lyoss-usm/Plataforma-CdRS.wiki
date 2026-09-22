@@ -992,6 +992,101 @@ Issue [#20](https://github.com/lyoss-usm/Plataforma-CdRS/issues/20) (Gestión de
 
 ## 3.2 Invitación y Alta de nuevo Staff
 
+Incorporar a un nuevo integrante al staff desde el panel: el **Directivo** lo invita **por su correo
+institucional** ([#20](https://github.com/lyoss-usm/Plataforma-CdRS/issues/20)), asigna el **cargo
+inicial** y, si el sansano aún no existe, ingresa su ficha básica directamente (RFC: "ingresar datos
+de usuarios directamente en el panel administrativo"). El invitado acepta el enlace de **Supabase
+Auth** (crea su contraseña), se autentica y el sistema enlaza su cuenta (`authUserId`) con el
+`Sansano` recién cargado. Como no existe una tabla de invitaciones, el "pendiente" se modela como un
+`Sansano` con cargo y `authUserId NULL`, y la invitación de Auth es el mecanismo de acceso. El resto
+de la gestión (editar, reasignar cargo, dar de baja) ya está en [3.1](#31-gestión-de-usuarios-del-staff).
+
+### Participantes
+
+- **Directivo**: inicia la invitación (correo + cargo + datos si el sansano no existe).
+- **Nuevo Staff**: recibe el correo, completa su registro y accede por primera vez.
+- **Sistema**: Supabase **Auth** (invitación y sesión) y **DB/RLS** (ficha `Sansano` y permisos).
+
+### Precondiciones
+
+- Directivo autenticado con permiso de gestión de usuarios; guard y RLS de `/admin/*` y la gestión
+  de [3.1](#31-gestión-de-usuarios-del-staff) ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7),
+  [3.3](#33-permisos-por-rol)).
+- El correo es **institucional USM** (dominios de `correoInstitucionalSchema`) y **único** en `Sansano`.
+- Si el sansano no existe: se disponen de su RUT/ROL, dígito verificador, nombre y teléfono
+  (`createSansanoSchema`).
+- El correo **no** tiene todavía una cuenta `auth` activa vinculada (de lo contrario ya opera el panel
+  y solo se reasigna cargo en [3.1](#31-gestión-de-usuarios-del-staff)).
+
+### Flujo
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor D as Directivo
+    participant W as Panel admin (Miembros #20)
+    participant DB as Supabase (RLS)
+    participant A as Supabase Auth
+    actor N as Nuevo Staff
+
+    D->>W: (1) En "Miembros" presiona "Invitar staff"
+    W->>W: (2) Formulario: correo institucional + cargo inicial
+    opt Sansano no existe
+        W->>W: (3) Ingresa RUT/ROL/dV, nombre y teléfono (RFC: datos en el panel)
+    end
+    W->>DB: (4) SELECT Sansano por correo/rut (createSansanoSchema si falta)
+    alt Existe o se crea
+        W->>DB: (5) INSERT/UPDATE Sansano con idCargo inicial, authUserId NULL
+        DB-->>W: (6) Perfil de staff pendiente de acceso
+    else El correo ya tiene cuenta activa
+        W-->>D: (7) Aviso: cuenta ya activa, reasignar cargo en 3.1
+    end
+    W->>A: (8) auth.admin.inviteUserByEmail(correo) con link de invitación
+    A-->>W: (9) Invitación enviada
+    W-->>D: (10) Confirmación (el invitado recibe el correo)
+    N->>A: (11) Abre el link, crea su contraseña y se autentica
+    N->>W: (12) Ingresa a /admin (guard de sesión)
+    W->>DB: (13) Vincula authUserId por correo institucional (idCargo ya asignado)
+    DB-->>W: (14) Perfil de staff listo
+    W-->>N: (15) Acceso según su cargo (RLS evalúa permisos, 3.3)
+```
+
+### Transiciones de estado involucradas
+
+| Entidad | Transición |
+|---|---|
+| `Sansano` | Alta aquí si no existía (`createSansanoSchema`) con `idCargo` inicial y `authUserId NULL` |
+| `Sansano.authUserId` | `NULL` → **uuid de Supabase Auth** al primer ingreso del invitado (vinculo por correo) |
+| `Sansano.idCargo` | Fijado en la invitación; editable luego en [3.1](#31-gestión-de-usuarios-del-staff) (cambio de permisos inmediato) |
+| `auth.users` | Creado por `inviteUserByEmail` → verificado al crear la contraseña del invitado |
+
+### Notas
+
+- **Invitación por correo, ficha en el panel**: el enlace de acceso lo envía Supabase Auth
+  (`inviteUserByEmail`, invite-only según el RFC); los datos del `Sansano` los ingresa el Directivo
+  cuando el integrante no existe todavía (coherente con la alta inmediata de [1.3](#13-préstamo-en-juntas-masivas-cajero)
+  y con [3.1](#31-gestión-de-usuarios-del-staff)).
+- **Sin tabla de invitaciones (decisión pendiente)**: el "pendiente" se infiere de un `Sansano` con
+  cargo y `authUserId NULL`. No hay expiración ni reenvío rastreados: para reenviar se vuelve a llamar
+  a `inviteUserByEmail` (Auth regenera el enlace). Si el Club quiere expiración/auditoría de
+  invitaciones, hace falta una tabla `Invitacion` (pendiente de validar).
+- **Correo ya activo**: si el correo ya tiene una cuenta Auth vinculada, no se invita: se reasigna el
+  cargo en [3.1](#31-gestión-de-usuarios-del-staff). El `UNIQUE` de `correoInstitucional` y el dominio
+  USM se validan en la capa de datos.
+- **Vinculación al primer ingreso**: al entrar a `/admin`, el guard resuelve al `Sansano` por
+  `correoInstitucional` = email de la sesión y actualiza `authUserId`; mientras `authUserId` sea
+  `NULL` no opera ningún panel (RLS de [3.3](#33-permisos-por-rol)).
+- **Seguridad (invite-only)**: la creación de usuarios de Auth solo ocurre vía `auth.admin` (service
+  role, nunca el cliente); la aceptación usa el flujo estándar de Auth (link + contraseña)
+  ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7)).
+
+### Referencias
+
+Issue [#20](https://github.com/lyoss-usm/Plataforma-CdRS/issues/20) (criterio "invitar por correo"),
+[#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7) (Auth/RLS invite-only y guard de `/admin/*`),
+[#16](https://github.com/lyoss-usm/Plataforma-CdRS/issues/16) (épica administrativa) y el RFC
+("invite-only", delegar autenticación a Supabase Auth, ingreso de datos de usuarios en el panel).
+
 ## 3.3 Permisos por rol
 
 ## 3.4 Baneo de Usuarios (temporal y permanente)
