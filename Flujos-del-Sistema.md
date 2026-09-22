@@ -683,6 +683,81 @@ BGG + redundancia local + métrica de tiempo de respuesta).
 
 ## 2.3 Juegos Externos
 
+Gestiona los ejemplares **propiedad de terceros** prestados al club (p. ej. juegos aportados por socios
+o invitados): se administran desde inventario con el resto del catálogo ("Catálogo físico y juegos
+externos con dueño"), se prestan y devuelven **igual que los del club** y, cuando el dueño los pide de
+vuelta, se marcan `'Con su dueño'`. El indicador `esExterno` (`false` = propiedad del club, `true` =
+prestado al club) define la procedencia; **no** altera el flujo de préstamo.
+
+### Participantes
+
+- **Staff (Senior/Directivo)**: marca `esExterno`, indica el dueño y mueve el ejemplar a
+  `'Con su dueño'` / `'En bodega'` desde el panel de inventario ([2.1](#21-creaciónedición-de-un-juego-y-ejemplar)).
+- **Dueño externo**: tercero que presta el juego al club y puede pedirlo de vuelta.
+- **Ejemplar**: registro con `esExterno` y estado `'En bodega'` / `'Con su dueño'`.
+
+### Precondiciones
+
+- Staff autenticado con permiso de **inventario** (Senior/Directivo); guard y RLS de `/admin/*`
+  ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7)).
+- El `Ejemplar` existe (se crea o edita en [2.1](#21-creaciónedición-de-un-juego-y-ejemplar)).
+
+### Flujo
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor S as Staff (Senior/Directivo)
+    participant W as Panel admin Inventario (#19)
+    participant E as Ejemplar (esExterno)
+
+    alt Alta o edición del ejemplar (2.1)
+        S->>W: (1) Crea el Juego/Ejemplar y activa 'esExterno' (true)
+        S->>W: (2) Indica quién es el dueño (campo aún por definir, ver Notas)
+        W->>E: (3) INSERT/UPDATE Ejemplar con esExterno=true, estado 'En bodega'
+    else Ejemplar del club que pasa a ser externo
+        S->>W: (4) Marca 'esExterno'=true sobre un Ejemplar existente (2.1)
+    end
+    E-->>S: (5) El externo se presta y devuelve como cualquier copia (1.2/1.3/1.4)
+    S->>W: (6) El dueño lo pide de vuelta, Staff lo marca 'Con su dueño' (manual)
+    W->>E: (7) UPDATE ejemplar estadoEjemplar='Con su dueño' (no disponible)
+    alt El juego vuelve al club
+        S->>W: (8) Staff lo revisa y lo marca 'En bodega' (sigue siendo esExterno)
+        W->>E: (9) UPDATE 'En bodega' (queda disponible otra vez)
+    else El dueño lo retira definitivamente
+        S->>W: (10) Eliminación del Ejemplar sin referencias (2.1) o queda en 'Con su dueño'
+    end
+```
+
+### Transiciones de estado involucradas
+
+| Entidad | Transición |
+|---|---|
+| `Ejemplar.esExterno` | `false` → `true` solo desde inventario (2.1); no cambia durante préstamos |
+| `Ejemplar.estadoEjemplar` | Manual de inventario: `'En bodega'` ↔ `'Con su dueño'`; el préstamo sigue 1.2/1.3 y la devolución 1.4 |
+
+### Notas
+
+- **Campo de dueño pendiente**: el criterio de #19 ("indicar quién es el dueño") y el esquema actual
+  solo tienen `esExterno` BOOLEAN — **no existe columna del dueño**. Decisión pendiente de validar
+  con el Club de Rol: agregar una referencia a `Sansano` (p. ej. `idDueño`, requerida si
+  `esExterno`), un texto libre o un FK a una tabla de personas externas.
+- **No distingue al prestar**: la plataforma presta y devuelve el externo exactamente como una copia
+  del club (1.2, 1.3 y 1.4); `esExterno` solo informa la procedencia y no bloquea disponibilidad.
+- **`'Con su dueño'`**: transición manual del Staff en inventario; la copia no está disponible para
+  préstamo. Mientras esté en esa estado no participa en `disponible` del catálogo (mismo criterio que
+  `'Prestado'`/`'Perdido'`/`'Para revisar'`).
+- **Retiro definitivo**: si el dueño no vuelve a prestarlo, se elimina el `Ejemplar` (DELETE físico
+  solo sin referencias, 2.1) o queda `'Con su dueño'` conservando historial y métricas
+  ([4.2](#42-métricas-rápidas-dashboard)); la "baja" con historial es decisión pendiente (2.1).
+- **RLS/roles**: solo Senior/Directivo ven y editan `esExterno`/dueño; el público nunca ve al dueño.
+
+### Referencias
+
+Issue [#19](https://github.com/lyoss-usm/Plataforma-CdRS/issues/19) (criterio "Externo" + dueño),
+[#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7) (Auth/RLS), el RFC (inventario físico) y
+[2.1](#21-creaciónedición-de-un-juego-y-ejemplar) para la edición/eliminación de ejemplares.
+
 ## 2.4 Lectura y Despliegue de Catálogo
 
 # 3. Flujos de Administración (Usuarios y Moderación)
