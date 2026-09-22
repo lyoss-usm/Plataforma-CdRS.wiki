@@ -104,7 +104,7 @@ sequenceDiagram
 
 | Entidad | Transición |
 |---|---|
-| `Solicitud.estadoSolicitud` | → Pendiente (aquí solo nace; Aprobada/Rechazada/Vencida se ven en 1.2) |
+| `Solicitud.estadoSolicitud` | → Pendiente (aquí solo nace; Aprobada/Rechazada/Vencida se ven en [1.2](#12-préstamos-general)) |
 | `Ejemplar.estadoEjemplar` | Sin cambios (sigue 'En bodega' hasta que el préstamo se realiza) |
 
 ### Notas
@@ -539,7 +539,7 @@ además de pedir confirmación; la DB es la que manda (error `RESTRICT`).
 | Entidad | Transición |
 |---|---|
 | `Juego` | Alta/edición de ficha; no tiene estados propios. Un `'Juego base'` **no cambia de tipo** si tiene expansiones (trigger) |
-| `Ejemplar.estadoEjemplar` | Alta → **`'En bodega'`**; transiciones **manuales de inventario**: `'Para revisar'`, `'Perdido'`, `'Con su dueño'`, `'En bodega'`. `'Prestado'` **no** se edita a mano (solo 1.2/1.3) |
+| `Ejemplar.estadoEjemplar` | Alta → **`'En bodega'`**; transiciones **manuales de inventario**: `'Para revisar'`, `'Perdido'`, `'Con su dueño'`, `'En bodega'`. `'Prestado'` **no** se edita a mano (solo [1.2](#12-préstamos-general)/[1.3](#13-préstamo-en-juntas-masivas-cajero)) |
 | `Ejemplar.estadoCompletitud` | `'Completo'` ↔ `'Incompleto'` (edición aquí o revisión de [1.4](#14-devolución-y-revisión)) |
 
 ### Notas
@@ -601,7 +601,8 @@ imágenes** y **la DB guarda solo `pathImagen` (ruta relativa)**.
 
 - Staff autenticado con permiso de **inventario** (Senior/Directivo); guard y RLS de
   `/admin/*` ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7)).
-- El proxy tiene configuradas las credenciales/endpoint de BGG (`/api/bgg/*`, #8).
+- El proxy tiene configuradas las credenciales/endpoint de BGG (`/api/bgg/*`,
+  [#8](https://github.com/lyoss-usm/Plataforma-CdRS/issues/8)).
 - La DB local es la **fuente de verdad** primaria: se consulta antes que BGG y "gana" cuando BGG
   está caído (redundancia local del RFC).
 
@@ -642,7 +643,8 @@ sequenceDiagram
 ```
 
 > [!NOTE]
-> **Fallback**: el umbral del proxy es **3 segundos** de espera a BGG (criterio de #8); al
+> **Fallback**: el umbral del proxy es **3 segundos** de espera a BGG (criterio de
+  [#8](https://github.com/lyoss-usm/Plataforma-CdRS/issues/8)); al
 > superarlo se sirven los datos locales (que pueden estar desactualizados) y el Staff termina la
 > ficha manualmente ([2.1](#21-creaciónedición-de-un-juego-y-ejemplar)).
 
@@ -733,23 +735,25 @@ sequenceDiagram
 
 | Entidad | Transición |
 |---|---|
-| `Ejemplar.esExterno` | `false` → `true` solo desde inventario (2.1); no cambia durante préstamos |
-| `Ejemplar.estadoEjemplar` | Manual de inventario: `'En bodega'` ↔ `'Con su dueño'`; el préstamo sigue 1.2/1.3 y la devolución 1.4 |
+| `Ejemplar.esExterno` | `false` → `true` solo desde inventario ([2.1](#21-creaciónedición-de-un-juego-y-ejemplar)); no cambia durante préstamos |
+| `Ejemplar.estadoEjemplar` | Manual de inventario: `'En bodega'` ↔ `'Con su dueño'`; el préstamo sigue [1.2](#12-préstamos-general)/[1.3](#13-préstamo-en-juntas-masivas-cajero) y la devolución [1.4](#14-devolución-y-revisión) |
 
 ### Notas
 
-- **Campo de dueño pendiente**: el criterio de #19 ("indicar quién es el dueño") y el esquema actual
+- **Campo de dueño pendiente**: el criterio de
+  [#19](https://github.com/lyoss-usm/Plataforma-CdRS/issues/19) ("indicar quién es el dueño") y el esquema actual
   solo tienen `esExterno` BOOLEAN — **no existe columna del dueño**. Decisión pendiente de validar
   con el Club de Rol: agregar una referencia a `Sansano` (p. ej. `idDueño`, requerida si
   `esExterno`), un texto libre o un FK a una tabla de personas externas.
 - **No distingue al prestar**: la plataforma presta y devuelve el externo exactamente como una copia
-  del club (1.2, 1.3 y 1.4); `esExterno` solo informa la procedencia y no bloquea disponibilidad.
+  del club ([1.2](#12-préstamos-general), [1.3](#13-préstamo-en-juntas-masivas-cajero) y [1.4](#14-devolución-y-revisión)); `esExterno` solo informa la procedencia y no bloquea disponibilidad.
 - **`'Con su dueño'`**: transición manual del Staff en inventario; la copia no está disponible para
   préstamo. Mientras esté en esa estado no participa en `disponible` del catálogo (mismo criterio que
   `'Prestado'`/`'Perdido'`/`'Para revisar'`).
 - **Retiro definitivo**: si el dueño no vuelve a prestarlo, se elimina el `Ejemplar` (DELETE físico
-  solo sin referencias, 2.1) o queda `'Con su dueño'` conservando historial y métricas
-  ([4.2](#42-métricas-rápidas-dashboard)); la "baja" con historial es decisión pendiente (2.1).
+  solo sin referencias, [2.1](#21-creaciónedición-de-un-juego-y-ejemplar)) o queda `'Con su dueño'` conservando historial y métricas
+  ([4.2](#42-métricas-rápidas-dashboard)); la "baja" con historial es decisión pendiente
+  ([2.1](#21-creaciónedición-de-un-juego-y-ejemplar)).
 - **RLS/roles**: solo Senior/Directivo ven y editan `esExterno`/dueño; el público nunca ve al dueño.
 
 ### Referencias
@@ -854,7 +858,7 @@ sequenceDiagram
   **absoluta** `{SUPABASE_URL}/storage/v1/object/public/ludoteca/<archivo>` y `GameCard` la usa tal
   cual; el diseño planteado en esta sección asume **ruta relativa** (estable entre ambientes).
   Pendiente de validar qué escribe el proxy BGG ([2.2](#22-auto-completado-desde-bgg)).
-- **Rendimiento < 2 s**: criterio de #3 cumplido (carga interactiva); las consultas se apoyan en los
+- **Rendimiento < 2 s**: criterio de [#3](https://github.com/lyoss-usm/Plataforma-CdRS/issues/3) cumplido (carga interactiva); las consultas se apoyan en los
   índices (`idx_juego_tipo`, `idx_juego_nombre_normalizado_trgm`, `idx_ejemplar_juego_estado`) y
   mantienen la métrica del RFC.
 
@@ -1285,7 +1289,8 @@ sequenceDiagram
   evaluación apoyada en `idx_suspencion_sansano_fecha_fin`. Los registros vencidos o levantados quedan
   como historial (auditoría con `razon`, `rutModerador` y fechas), no se borran.
 - **Capa de datos, no la UI**: el rechazo lo produce una política RLS (o trigger) sobre el `INSERT` de
-  `Solicitud`; es válido para la web, el mesón y cualquier cliente futuro (#21). Los pasos
+  `Solicitud`; es válido para la web, el mesón y cualquier cliente futuro
+  ([#21](https://github.com/lyoss-usm/Plataforma-CdRS/issues/21)). Los pasos
   "Verifica Suspension" del mesón ([1.3](#13-préstamo-en-juntas-masivas-cajero), paso 8) y de la web
   ([1.1](#11-solicitudes-web), paso 12) son solo UX: la DB manda.
 - **Evaluación sin leak de datos**: para que la anon key (web, [1.1](#11-solicitudes-web)) pueda ser
@@ -1293,7 +1298,8 @@ sequenceDiagram
   DEFINER`** (`suspension_activa(rut)`) que la política invoque; las tablas de moderación nunca se
   exponen al público.
 - **Alcance del bloqueo**: solo impide **nuevas solicitudes** de préstamo; no cancela préstamos
-  activos ni elimina historial (criterio de #21: "el baneo impide realizar solicitudes... tanto
+  activos ni elimina historial (criterio de
+  [#21](https://github.com/lyoss-usm/Plataforma-CdRS/issues/21): "el baneo impide realizar solicitudes... tanto
   presenciales como por la web").
 - **Levantar / re-baneo**: levantar un baneo = `fechaTermino = now()` (se mantiene el registro como
   histórico); un nuevo baneo tras expirar genera un nuevo `INSERT` con sus propias fechas y razón.
