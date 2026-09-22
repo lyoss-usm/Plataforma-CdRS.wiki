@@ -875,6 +875,121 @@ permanente de usuarios. Se respaldan en el [Modelo de Datos](https://github.com/
 
 ## 3.1 Gestión de Usuarios del Staff
 
+Administra la **nómina del staff** (sansanos con `idCargo` no nulo, es decir que pertenecen al CdRS)
+desde `/admin/miembros`: listarlos paginados, ver su ficha, modificar sus datos y cargo, **quitarle el
+cargo** (dar de baja conservando historial) o **eliminar el registro** cuando no tiene referencias.
+La invitación por correo y el alta de un nuevo integrante se cubren en
+[3.2](#32-invitación-y-alta-de-nuevo-staff); la matriz de permisos de cada cargo está en
+[3.3](#33-permisos-por-rol). La gestiona el **Directivo**
+([#20](https://github.com/lyoss-usm/Plataforma-CdRS/issues/20): "Como Directivo quiero invitar, modificar
+y eliminar usuarios del staff"); Junior y Senior solo ven la nómina
+([3.3](#33-permisos-por-rol), [admin.ts](https://github.com/lyoss-usm/Plataforma-CdRS/blob/main/src/lib/data/admin.ts)).
+
+### Participantes
+
+- **Directivo**: lista, edita, reasigna cargos, da de baja o elimina staff.
+- **Staff gestionado**: `Sansano` con cargo; afectado por los cambios (acceso y permisos efectivos).
+- **Sistema**: Supabase — Auth (cuenta del staff, `authUserId`) y DB con RLS (la edición exige el
+  permiso del cargo vía la función de staff de [3.3](#33-permisos-por-rol)).
+
+### Precondiciones
+
+- Directivo autenticado; el guard de `/admin/*` y las **políticas RLS** (función que distingue
+  Junior/Senior/Directivo, [3.3](#33-permisos-por-rol)) restringen edición y eliminación
+  ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7)).
+- El staff objetivo existe como `Sansano` con `idCargo` (si es nuevo, viene de
+  [3.2](#32-invitación-y-alta-de-nuevo-staff)).
+- Para **eliminar físicamente**: el registro no debe tener referencias (todas las FK de `Sansano`
+  son `ON DELETE RESTRICT`).
+
+### Flujo
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor D as Directivo
+    participant W as Panel admin (Miembros #20)
+    participant DB as Supabase (DB + RLS)
+
+    D->>W: (1) Entra a /admin/miembros (guard: sesión + rol de staff)
+    W->>DB: (2) SELECT staff paginado (Sansano con idCargo, idx_sansano_id_cargo)
+    DB-->>W: (3) Página N del staff + "hay más"
+    opt Búsqueda / filtros
+        D->>W: (4) Filtra por nombre/correo (normalizar_texto) o cargo
+        W->>DB: (5) SELECT filtrado + paginado
+        DB-->>W: (6) Página filtrada
+    end
+    D->>W: (7) Abre la ficha de un staff
+    W->>DB: (8) SELECT sansano + cargo + permisos del cargo (CargoPermiso) + acceso (authUserId)
+    DB-->>W: (9) Detalle del staff (datos, cargo, permisos efectivos, historial resumido)
+    opt Editar datos o cargo
+        D->>W: (10) Modifica nombre/teléfono/correo o reasigna el cargo
+        W->>DB: (11) UPDATE "Sansano" (UNIQUE correo/teléfono, cargo válido, permiso del Directivo)
+        DB-->>W: (12) Staff actualizado (los permisos efectivos cambian vía CargoPermiso, ver 3.3)
+    end
+    opt Baja o eliminación
+        D->>W: (13) Decide quitar del staff o eliminar
+        alt Quitar cargo (baja con historial)
+            W->>DB: (14) UPDATE Sansano idCargo = NULL (deja de operar paneles, conserva historial)
+            DB-->>W: (15) Staff dado de baja
+        else Eliminar registro
+            W->>DB: (16) Chequea dependencias (Solicitud, Prestamo, Suspension por FK RESTRICT)
+            alt Sin referencias
+                DB-->>W: (17) DELETE procede (o el acceso se revoca en Auth y authUserId queda NULL)
+            else Con historial
+                DB-->>W: (18) DELETE bloqueado por RESTRICT
+                W-->>D: (19) Aviso: aplicar la baja por cargo (paso 14, ver Notas)
+            end
+        end
+    end
+```
+
+### Transiciones de estado involucradas
+
+| Entidad | Transición |
+|---|---|
+| `Sansano.idCargo` | `NULL` → cargo (alta, [3.2](#32-invitación-y-alta-de-nuevo-staff)); cargo → otro cargo (reasignación); cargo → `NULL` (baja) |
+| `Sansano.authUserId` | `NULL` → uuid al aceptar la invitación ([3.2](#32-invitación-y-alta-de-nuevo-staff)); → `NULL` al revocar/eliminar el acceso en Auth |
+| `Sansano` (campos) | Edición de `nombreSansano`, `telefono`, `correoInstitucional`; **no** se editan `rutSansano`/`rolSansano` (PK e identidad) |
+| `Cargo` / `Permiso` / `CargoPermiso` | No cambian aquí: la matriz de permisos se administra en [3.3](#33-permisos-por-rol) |
+
+### Notas
+
+- **Staff = sansano con cargo**: `idCargo` no nulo ⇒ pertenece al CdRS y opera los paneles; `NULL` ⇒
+  miembro común. Es el mismo criterio que el panel usa para separar la nómina (Miembros) del público.
+- **Quién puede gestionar**: solo Directivo edita/da de baja/elimina ([#20](https://github.com/lyoss-usm/Plataforma-CdRS/issues/20));
+  la RLS exige el permiso del cargo evaluado en cada operación ([3.3](#33-permisos-por-rol),
+  [#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7)). Junior y Senior leen pero no escriben.
+- **Eliminar vs. dar de baja**: el `DELETE` físico está limitado por las FK `RESTRICT` de `Sansano`
+  (`Solicitud` → `rutSansano`, `Prestamo` → `rutPrestador`/`rutReceptor`/`rutRevisor`, `Suspension` →
+  `rutSansano`/`rutModerador`). Con historial **no se elimina**: la **baja** se hace con
+  `idCargo = NULL` (conserva historial, métricas de [4.2](#42-métricas-rápidas-dashboard) y deja de
+  operar el panel). La **revocación del acceso** se logra eliminando/desactivando la cuenta en Supabase
+  Auth (la FK de `authUserId` es `ON DELETE SET NULL`, el registro `Sansano` persiste).
+- **Sin campo de "ex-staff"**: no existe un estado "retirado/baja con historial" en el esquema — la
+  baja por cargo hace que el staff deje de aparecer en la nómina pero su historial queda. Decisión
+  pendiente de validar con el Club de Rol si hace falta una marcación explícita (analogía con la nota
+  "Eliminar vs. retirar" de [2.1](#21-creaciónedición-de-un-juego-y-ejemplar)).
+- **Búsqueda sin mayúsculas**: el listado usa la misma normalización `normalizar_texto` (unaccent)
+  del catálogo ([2.4](#24-lectura-y-despliegue-de-catálogo)) y **paginación obligatoria**
+  (`max_rows = 1000` de tope duro); el índice de soporte es `idx_sansano_id_cargo`.
+- **`rutSansano`/`rolSansano` inmutables**: son la PK y el ROL USM del sansano; si se crearon mal, se
+  corrige con `createSansanoSchema` (recrear el registro), no editando la PK.
+- **Cambio de cargo = cambio de permisos inmediato**: la RLS evalúa el cargo/permisos en cada consulta
+  (`CargoPermiso`), así que reasignar cargo aplica/retira acceso al instante sin sesiones pendientes.
+- **Rastro de cambios**: el esquema no tiene auditoría de ediciones de cargo; la traza indirecta son
+  `rutPrestador`/`rutReceptor`/`rutRevisor` y `rutModerador`. Auditoría de cambios de cargo queda como
+  mejora (ver RFC).
+
+### Referencias
+
+Issue [#20](https://github.com/lyoss-usm/Plataforma-CdRS/issues/20) (Gestión de Usuarios),
+[#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7) (Auth/RLS: guard y función de staff),
+[#16](https://github.com/lyoss-usm/Plataforma-CdRS/issues/16) (épica administrativa), la maqueta de
+[#24](https://github.com/lyoss-usm/Plataforma-CdRS/issues/24), la navegación definida en
+[admin.ts](https://github.com/lyoss-usm/Plataforma-CdRS/blob/main/src/lib/data/admin.ts) y el RFC
+(control de acceso por roles + búsqueda sin mayúsculas).
+
 ## 3.2 Invitación y Alta de nuevo Staff
 
 ## 3.3 Permisos por rol
