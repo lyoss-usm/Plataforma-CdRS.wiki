@@ -1089,6 +1089,123 @@ Issue [#20](https://github.com/lyoss-usm/Plataforma-CdRS/issues/20) (criterio "i
 
 ## 3.3 Permisos por rol
 
+Define **qué puede hacer cada Staff** en la plataforma. El modelo usa tres tablas: `Cargo`
+(`Junior`, `Senior`, `Directivo`), `Permiso` (convención `recurso:accion`) y `CargoPermiso` (matriz
+cargo ↔ permiso); el `Sansano.idCargo` (FK `Cargo` con `ON DELETE SET NULL`) determina los permisos
+de una persona. Como el código es público, la **autoridad real es la DB**: el guard por ruta solo
+filtra la navegación (UI refleja los módulos permitidos con `admin.ts`), y cada operación se valida
+por **políticas RLS** con una función que resuelve `auth.uid()` → `Sansano.authUserId` → cargo →
+permisos ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7), RFC "delegar la autorización
+a RLS").
+
+### Matriz de permisos (diseño objetivo)
+
+| Permiso | Junior | Senior | Directivo |
+|---|---|---|---|
+| `prestamos:junta` (cajero, [1.3](#13-préstamo-en-juntas-masivas-cajero)) | ✅ | ✅ | ✅ |
+| `prestamos:general` (préstamos generales, [1.2](#12-préstamos-general)) | — | ✅ | ✅ |
+| `solicitudes:atender` (panel de solicitudes web, [1.2](#12-préstamos-general)) | — | ✅ | ✅ |
+| `inventario:editar` (alta/edición juegos y ejemplares, [2.1](#21-creaciónedición-de-un-juego-y-ejemplar)) | — | ✅ | ✅ |
+| `inventario:eliminar` (DELETE físico, [2.1](#21-creaciónedición-de-un-juego-y-ejemplar)) | — | ✅ | ✅ |
+| `prestamos:devolver` (devolución/revisión, [1.4](#14-devolución-y-revisión)) | ✅ | ✅ | ✅ |
+| `usuarios:gestionar` (gestión de staff, [3.1](#31-gestión-de-usuarios-del-staff) y [3.2](#32-invitación-y-alta-de-nuevo-staff)) | — | — | ✅ |
+| `moderacion:suspender` (baneos, [3.4](#34-baneo-de-usuarios-temporal-y-permanente)) | — | — | ✅ |
+| `catalogo:leer` (catálogo público y nómina) | ✅ | ✅ | ✅ |
+
+Los cargos son **inclusivos**: Senior incluye lo del Junior y Directivo incluye lo de todos.
+
+### Participantes
+
+- **Staff (Junior/Senior/Directivo)**: accede al panel según sus permisos.
+- **Supabase Auth**: emite el token JWT (`auth.uid()`) de la sesión.
+- **Supabase DB/RLS**: resuelve cargo/permisos y aplica las políticas por operación.
+- **Directivo**: administra la matriz (`Cargo`, `Permiso`, `CargoPermiso`) — RFC: "configuración de
+  permisos del staff".
+
+### Precondiciones
+
+- Existe una sesión válida (JWT de Supabase validado por el guard de `/admin/*`,
+  [#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7)).
+- El `Sansano` de la sesión tiene `idCargo` no nulo y ese cargo está en la matriz.
+- Las tablas `Cargo`/`Permiso`/`CargoPermiso` están pobladas (cargos Junior/Senior/Directivo con sus
+  permisos) y `authUserId` de cada staff apunta a su usuario Auth ([3.2](#32-invitación-y-alta-de-nuevo-staff)).
+
+### Flujo
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Staff (sesión)
+    participant W as Panel admin
+    participant A as Supabase Auth (JWT)
+    participant DB as Supabase (RLS)
+
+    U->>W: (1) Accede a una ruta /admin/*
+    W->>A: (2) Valida el token JWT de la sesión (hooks.server.ts)
+    A-->>W: (3) Identidad auth.uid() válida
+    W->>DB: (4) Resuelve el Sansano por authUserId → idCargo, impide acceso si authUserId NULL
+    DB-->>W: (5) Perfil: idCargo + permisos del cargo (CargoPermiso + Permiso)
+    alt Tiene el permiso de la ruta
+        W-->>U: (6) Renderiza el panel: sidebar y acciones según admin.ts (solo módulos permitidos)
+        opt Cada operación contra la DB
+            U->>W: (7) Lee o escribe (atender sol. 1.2, cajero 1.3, inventario 2.1, moderación 3.4)
+            W->>DB: (8) La policy RLS evalúa check_permiso('recurso:accion') por auth.uid()
+            alt Permiso OK
+                DB-->>W: (9) Datos o escritura permitida
+            else Sin permiso
+                DB-->>W: (10) Denegado (la política no matchea la operación pedida)
+                W-->>U: (11) Muestra 403 / excluye el dato
+            end
+        end
+    else Sin el permiso de la ruta
+        W-->>U: (12) Error 403 amigable (guard, antes de renderizar)
+    end
+```
+
+### Transiciones de estado involucradas
+
+| Entidad | Transición |
+|---|---|
+| `Cargo` | CRUD (Directivo): alta/edición/eliminación de cargos; eliminar un cargo deja a sus sansanos con `idCargo NULL` (FK `SET NULL`) |
+| `Permiso` | CRUD (Directivo): alta/edición/eliminación de permisos (`recurso:accion`) |
+| `CargoPermiso` | Asignación/eliminación de permisos a un cargo (Directivo); efectos inmediatos en RLS |
+| `Sansano.idCargo` | Carga la matriz del usuario; cambiar de cargo en [3.1](#31-gestión-de-usuarios-del-staff) actualiza el acceso al instante |
+
+### Notas
+
+- **Autoridad en la DB**: la función `check_permiso('recurso:accion')` (policy RLS) resuelve
+  `auth.uid()` → `Sansano.authUserId` → `idCargo` → `CargoPermiso` → `Permiso.nombrePermiso`. El
+  guard y la UI solo deciden qué se *ve*; **la DB decide qué se puede hacer** (el código es público,
+  RFC).
+- **Convención `recurso:accion`**: los nombres reales de permisos siguen ese patrón (p. ej.
+  `inventario:editar` de los schemas); los valores del seed (`[SEED] recurso-XX:gestionar`) son
+  ficticios y no reflejan la matriz final.
+- **UI como espejo, no como control**: sidebar y `quickActions` de
+  [admin.ts](https://github.com/lyoss-usm/Plataforma-CdRS/blob/main/src/lib/data/admin.ts) filtran por
+  rol; esconder un ítem **no** autoriza a quien lo tiene oculto, ni bloquear por UI reemplaza la RLS.
+  Incluso sin botón visible, un `INSERT`/`SELECT` sin permiso será rechazado por la política.
+- **Público (anon)**: sin `idCargo` no hay admin; la anon key solo ejecuta `buscar_catalogo`
+  ([2.4](#24-lectura-y-despliegue-de-catálogo)) y el `INSERT` acotado de `Solicitud`
+  ([1.1](#11-solicitudes-web)); nunca ve inventario interno.
+- **Rendimiento de la evaluación**: resolver permisos en cada query tiene costo; conviene cachear el
+  cargo/permisos por petición en el servidor (p. ej. `set_config` o claims del JWT) sin dejar de
+  evaluar la policy por query (defensa en profundidad). Coherente con el < 2 s del RFC.
+- **Cambios inmediatos**: al estar la RLS viva, editar `CargoPermiso` o reasignar el cargo
+  ([3.1](#31-gestión-de-usuarios-del-staff)) se refleja en la siguiente operación, sin sesiones
+  pendientes.
+- **Eliminar un cargo**: `Sansano.idCargo` es FK `ON DELETE SET NULL`; borrar un cargo deja a esas
+  personas sin staff (no se borran sus datos). El borrado de cargos/permisos en uso debe validarse con
+  el Club (analogía con la baja de [2.1](#21-creaciónedición-de-un-juego-y-ejemplar)).
+
+### Referencias
+
+Issue [#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7) (Auth/RLS y "función que distinga
+Junior/Senior/Directivo"), [#16](https://github.com/lyoss-usm/Plataforma-CdRS/issues/16) (épica
+administrativa), la navegación de
+[admin.ts](https://github.com/lyoss-usm/Plataforma-CdRS/blob/main/src/lib/data/admin.ts), los schemas
+[administracion.ts](https://github.com/lyoss-usm/Plataforma-CdRS/blob/main/src/lib/schemas/administracion.ts)
+y el RFC (control de acceso por roles segmentando Directivos, Senior, Junior).
+
 ## 3.4 Baneo de Usuarios (temporal y permanente)
 
 # 4. Flujos de Datos (Exportables)
