@@ -579,6 +579,108 @@ administrativa) y [#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7) (A
 
 ## 2.2 Auto-completado desde BGG
 
+Automatiza el **alta y el enriquecimiento de la ficha** de un `Juego` a partir de la API de
+**BoardGameGeek (BGG)**, evitando el captura tecleada y manteniendo el catálogo al día con el mínimo
+esfuerzo manual (RFC). Toda petición externa pasa por el **proxy BGG**
+([#8](https://github.com/lyoss-usm/Plataforma-CdRS/issues/8)): una API Route del servidor que
+centraliza las llamadas a BGG (evita CORS, normaliza las respuestas y aplica redundancia local),
+con un **fallback** cuando BGG no responde. Se apoya en la división de responsabilidades de esta
+sección: **el proxy escribe/enriquece**, **Supabase Storage (bucket público `portadas`) sirve las
+imágenes** y **la DB guarda solo `pathImagen` (ruta relativa)**.
+
+### Participantes
+
+- **Staff (Senior/Directivo)**: busca juegos en BGG, selecciona el resultado y completa/ajusta la
+  ficha ([3.3](#33-permisos-por-rol)).
+- **Proxy BGG (servidor)**: ruta `/api/bgg/search` y `/api/bgg/[id]`; normaliza (p. ej.
+  `fast-xml-parser`), consulta la DB local primero y upsert tras obtener datos.
+- **API BoardGameGeek**: proveedor externo de datos del juego.
+- **Supabase**: DB (persistencia del upsert) y Storage (carátulas).
+
+### Precondiciones
+
+- Staff autenticado con permiso de **inventario** (Senior/Directivo); guard y RLS de
+  `/admin/*` ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7)).
+- El proxy tiene configuradas las credenciales/endpoint de BGG (`/api/bgg/*`, #8).
+- La DB local es la **fuente de verdad** primaria: se consulta antes que BGG y "gana" cuando BGG
+  está caído (redundancia local del RFC).
+
+### Flujo
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor S as Staff (Senior/Directivo)
+    participant W as Panel admin (Inventario #19)
+    participant P as Proxy BGG (/api/bgg, #8)
+    participant BGG as API BoardGameGeek
+    participant DB as Supabase (DB + Storage)
+
+    S->>W: (1) Alta/edición de un Juego y activa la búsqueda en BGG
+    W->>P: (2) GET /api/bgg/search (nombre, normalizado)
+    P->>DB: (3) Verifica primero en la DB local (redundancia, si está lo devuelve sin tocar BGG)
+    alt No está en la DB local
+        P->>BGG: (4) Consulta sugerencias a BGG
+        BGG-->>P: (5) Lista de coincidencias (XML)
+        P->>P: (6) Normaliza (fast-xml-parser) a un DTO tipado
+        P-->>W: (7) Sugerencias (nombre, año, idBGG)
+        S->>W: (8) Selecciona la sugerencia (o pega un idBGG)
+        W->>P: (9) GET /api/bgg/[id] para el detalle
+        alt Respuesta en tiempo (<= 3 s)
+            P->>BGG: (10) Consulta el detalle en BGG
+            BGG-->>P: (11) XML con ficha completa (jugadores, duración, edad, peso, carátula)
+            P->>P: (12) Extrae la URL de la carátula y normaliza
+            P->>DB: (13) Upsert del Juego en la DB local con los datos BGG
+            P->>DB: (14) Descarga la carátula a Storage 'portadas' y escribe pathImagen (ruta relativa)
+            DB-->>P: (15) Juego enriquecido persistido
+            P-->>W: (16) Ficha autocompletada (el Staff puede corregirla, ver Confirmaciones)
+        else BGG lento o caído (> 3 s)
+            P-->>W: (17) Fallback: devuelve lo que haya en la DB local (stale-while-revalidate)
+            S->>W: (18) Completa la ficha a mano (2.1) o reintenta luego
+        end
+    end
+```
+
+> [!NOTE]
+> **Fallback**: el umbral del proxy es **3 segundos** de espera a BGG (criterio de #8); al
+> superarlo se sirven los datos locales (que pueden estar desactualizados) y el Staff termina la
+> ficha manualmente ([2.1](#21-creaciónedición-de-un-juego-y-ejemplar)).
+
+### Transiciones de estado involucradas
+
+| Entidad | Transición |
+|---|---|
+| `Juego` | Enriquecimiento de ficha (datos BGG persistidos localmente); sin estados propios |
+| `Juego.pathImagen` | Ruta relativa a la carátula guardada en Storage (nunca URL externa de BGG) |
+
+### Notas
+
+- **Centralización y CORS**: el navegador **nunca** habla con BGG directo; todo pasa por `/api/bgg/*`
+  (proxy) para evitar CORS, centralizar el parseo y poder fallar a la DB local.
+- **Redundancia local**: los datos de BGG se **persisten en la DB** (upsert) — el catálogo queda
+  funcional sin conexión a la API (requisito no funcional del RFC). Toda búsqueda **verifica primero
+  la DB local**.
+- **Normalización**: el XML de BGG se mapea a un DTO tipado (apareable con los schemas de
+  `src/lib/schemas/juego.ts`): jugadores min/max, duración, edad, calificación, **peso → dificultad**
+  y links (manual/video).
+- **Carátula vía Storage**: el proxy **extrae la URL de imagen** de BGG, la almacena en el bucket
+  público `portadas` y guarda solo `pathImagen` (ruta relativa) en la DB; el CDN/Storage la sirve (la
+  base no depende del dominio externo).
+- **Datos editables**: los datos obtenidos de BGG **no son solo-lectura**; el Staff puede corregir la
+  ficha desde [2.1](#21-creaciónedición-de-un-juego-y-ejemplar) (criterio de
+  [#19](https://github.com/lyoss-usm/Plataforma-CdRS/issues/19): "modificar los datos obtenidos de la
+  API de BGG").
+- **Sin dependencia aún**: el proxy no está implementado (no hay dependencia XML/BGG en
+  `package.json`); esta es la descripción del diseño objetivo de
+  [#8](https://github.com/lyoss-usm/Plataforma-CdRS/issues/8).
+
+### Referencias
+
+Issue [#8](https://github.com/lyoss-usm/Plataforma-CdRS/issues/8) (Proxy de Datos BGG),
+[#19](https://github.com/lyoss-usm/Plataforma-CdRS/issues/19) (Inventario: modificar datos BGG),
+[#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7) (Auth/RLS) y el RFC (enriquecimiento con
+BGG + redundancia local + métrica de tiempo de respuesta).
+
 ## 2.3 Juegos Externos
 
 ## 2.4 Lectura y Despliegue de Catálogo
