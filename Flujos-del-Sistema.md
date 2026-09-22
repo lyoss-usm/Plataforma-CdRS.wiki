@@ -433,7 +433,9 @@ sequenceDiagram
   el error humano; en el mesón pueden coincidir por velocidad.
 - **Otras salidas del ejemplar**: en la revisión también puede determinarse `'Perdido'` (no se
   devolvió o se perdió) o `'Con su dueño'` (si `esExterno` y vuelve a su propietario); esos casos se
-  gestionan en [2.2](#22-juegos-externos) y la actividad de inventario en [2.4](#24-actividad-y-estadísticas).
+  gestionan vía la edición del ejemplar de [2.1](#21-creaciónedición-de-un-juego-y-ejemplar): el caso
+  externo (`'Con su dueño'`) en [2.3](#23-juegos-externos) y su impacto métrico en
+  [4.2](#42-métricas-rápidas-dashboard).
 
 ### Referencias
 
@@ -452,6 +454,128 @@ responsabilidades vigente: **el proxy BGG escribe/enriquece**, **Supabase Storag
 `"Juego".pathImagen`.
 
 ## 2.1 Creación/Edición de un Juego y Ejemplar
+
+Gestiona el **catálogo interno físico**: alta y edición de `Juego`s, de sus `Ejemplar`es (cada uno
+identificado por el QR que genera el sistema) y su **eliminación**. Lo ejecuta el Staff con permiso de **inventario**
+(Senior/Directivo) desde `/admin/inventario`
+([#19](https://github.com/lyoss-usm/Plataforma-CdRS/issues/19)). Como un juego base y una expansión se
+solicitan igual ([1.1](#11-solicitudes-web)), aquí **también se tratan igual**: una expansión es solo
+un `Juego` con `tipo = 'Expansión'` e `idJuegoBase` apuntando a su juego base. El enriquecimiento con
+datos de la API de BGG (carátulas incluidas) se cubre en [2.2](#22-auto-completado-desde-bgg).
+
+### Participantes
+
+- **Staff (Senior/Directivo)**: administra juegos, ejemplares y su eliminación; permiso de inventario
+  según [3.3](#33-permisos-por-rol).
+- **Sistema**: Supabase — las validaciones viven en la capa de datos (CHECK, triggers y FK
+  `ON DELETE RESTRICT`), no en el formulario.
+
+### Precondiciones
+
+- Staff autenticado con rol que permita **inventario** (Senior o Directivo); el guard de `/admin/*` y
+  las políticas RLS restringen el acceso ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7),
+  [3.3](#33-permisos-por-rol)).
+- Para un `Juego` tipo `'Expansión'`: `idJuegoBase` debe existir y apuntar a un `'Juego base'`
+  (lo valida `trg_validar_juego_base`).
+- Para un `Ejemplar`: el `Juego` ya existe; el `idEjemplar` (PK) lo **genera el sistema** (no se
+  ingresa a mano, ver Notas).
+- Para **eliminar**: el registro no debe tener referencias en la DB (todas las FK son
+  `ON DELETE RESTRICT`).
+
+### Flujo
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor S as Staff (Senior/Directivo)
+    participant W as Panel admin (Inventario #19)
+    participant DB as Supabase
+
+    S->>W: (1) Entra a /admin/inventario (guard: sesión + rol con permiso de inventario)
+    W->>DB: (2) SELECT Juegos paginado (idx_juego_tipo) con su disponibilidad (idx_ejemplar_juego_estado)
+    DB-->>W: (3) Página N de Juegos con resumen de sus Ejemplares
+    S->>W: (4) Abre la ficha de un Juego (o Alta nuevo)
+    W->>DB: (5) SELECT Juego por idJuego + sus Ejemplares (idx_ejemplar_juego_estado)
+    alt Alta/Edición de Juego
+        S->>W: (6) Ingresa datos (tipo base/expansión y, si aplica, el idJuegoBase)
+        W->>DB: (7) INSERT/UPDATE Juego (CHK chk_juego_base_expansion, trg_validar_juego_base: idJuegoBase debe ser base y no cambiar tipo con expansiones, nombreJuego único)
+        DB-->>W: (8) Juego guardado (se muestra en el catálogo ya, marcado 'no disponible' si aún no tiene Ejemplares)
+    else Alta de Ejemplares
+        S->>W: (9) Agrega un Ejemplar al Juego (no escribe el id, lo genera el sistema)
+        W->>DB: (10) Sistema genera el idEjemplar (PK única) e INSERT Ejemplar (idJuego, estado inicial 'En bodega', completitud 'Completo', esExterno)
+        DB-->>W: (11) Ejemplar creado (disponible para solicitudes)
+        W-->>S: (12) Muestra el QR generado para imprimir y pegar en la caja
+    else Edición de Ejemplar
+        S->>W: (13) Actualiza estado/completitud/situación/comentarios (p. ej. 'Para revisar', 'Perdido', 'Con su dueño')
+        W->>DB: (14) UPDATE Ejemplar (estadoEjemplar manual de inventario, 'Prestado' solo por 1.2/1.3)
+        DB-->>W: (15) Ejemplar actualizado
+    else Eliminar (físico, solo sin referencias)
+        S->>W: (16) Elimina un Juego o Ejemplar sin uso
+        W->>DB: (17) Chequea dependencias (FK RESTRICT: Ejemplar→Juego, Solicitud→Ejemplar e idExpansion, Prestamo→Solicitud, Juego.idJuegoBase→Juego)
+        alt Sin referencias
+            DB-->>W: (18) DELETE procede (el juego/ejemplar desaparece del catálogo)
+        else Hay referencias (historial)
+            DB-->>W: (19) DELETE bloqueado por RESTRICT, la baja con historial se gestiona por otra vía (ver Notas)
+        end
+    end
+```
+
+### Eliminar un Juego o Ejemplar
+
+La eliminación **física** solo es posible cuando el registro no tiene referencias en la DB:
+
+- `Ejemplar` → `Juego`: un `Juego` con ejemplares no se borra.
+- `Solicitud` → `Ejemplar` (y → `idExpansion`) y `Prestamo` → `Solicitud`: un `Ejemplar` con
+  solicitudes/préstamos no se borra.
+- `Juego.idJuegoBase` → `Juego` (FK recursiva): un `Juego` que es juego base de expansiones no se
+  borra, y esa expansión tampoco sin antes eliminar su referencia.
+
+En la práctica el borrado queda para registros **recién creados o sin uso** (p. ej. un ejemplar
+ingresado por error). La UI debe anticipar el rechazo chequeando dependencias y mostrando el motivo,
+además de pedir confirmación; la DB es la que manda (error `RESTRICT`).
+
+### Transiciones de estado involucradas
+
+| Entidad | Transición |
+|---|---|
+| `Juego` | Alta/edición de ficha; no tiene estados propios. Un `'Juego base'` **no cambia de tipo** si tiene expansiones (trigger) |
+| `Ejemplar.estadoEjemplar` | Alta → **`'En bodega'`**; transiciones **manuales de inventario**: `'Para revisar'`, `'Perdido'`, `'Con su dueño'`, `'En bodega'`. `'Prestado'` **no** se edita a mano (solo 1.2/1.3) |
+| `Ejemplar.estadoCompletitud` | `'Completo'` ↔ `'Incompleto'` (edición aquí o revisión de [1.4](#14-devolución-y-revisión)) |
+
+### Notas
+
+- **Validaciones en la capa de datos**: `chk_juego_base_expansion` (coherencia `tipo` ↔
+  `idJuegoBase`), `trg_validar_juego_base` (bloquea cambiar el `tipo` de un juego base que tiene
+  expansiones y exige que `idJuegoBase` sea un `'Juego base'`, con `FOR SHARE` para evitar cambios
+  concurrentes) y `nombreJuego` UNIQUE.
+- **`idEjemplar` generado por el sistema**: el QR no se "registra" ni se escribe a mano: si la PK
+  viniera de datos del usuario podría romper el `UNIQUE`. El sistema **genera** el `idEjemplar`
+  (PK) y **genera/muestra el QR** para que el Staff lo imprima y lo pegue en la caja; ese mismo QR es
+  la llave de identificación posterior en el mesón ([1.3](#13-préstamo-en-juntas-masivas-cajero)) y
+  la devolución ([1.4](#14-devolución-y-revisión)).
+- **Visibilidad en catálogo**: el catálogo público **lista todos los `Juego`**s, incluidos los
+  recién creados sin `Ejemplar`es, marcándolos **`no disponible`** (0 ejemplares en bodega). El
+  indicador `disponible` se deriva de `EXISTS` de un `Ejemplar` `'En bodega'`
+  ([2.4](#24-lectura-y-despliegue-de-catálogo)).
+- **`esExterno`**: indica si el ejemplar es propiedad del club (`false`) o está prestado al club
+  (`true`, con dueño externo); la gestión de dueños y del estado `'Con su dueño'` se detalla en
+  [2.3](#23-juegos-externos).
+- **`'Prestado'` no se edita a mano**: nace solo de los flujos de préstamo ([1.2](#12-préstamos-general),
+  [1.3](#13-préstamo-en-juntas-masivas-cajero)). Desde inventario se gestionan `'En bodega'`,
+  `'Para revisar'`, `'Perdido'` y `'Con su dueño'`.
+- **Eliminar vs. retirar**: con historial (solicitudes/préstamos) no hay `DELETE` posible; la "baja"
+  (excluir del catálogo desplegado en [2.4](#24-lectura-y-despliegue-de-catálogo) sin destruir el
+  histórico) no está definida en el modelo actual — **decisión pendiente** de validar con el Club de
+  Rol, análoga a la nota del trigger en [1.1](#11-solicitudes-web).
+- **Paginación y búsqueda**: el listado usa `idx_juego_tipo`/`idx_ejemplar_juego_estado` y la misma
+  normalización `normalizar_texto` del catálogo ([2.4](#24-lectura-y-despliegue-de-catálogo)).
+
+### Referencias
+
+Issue [#19](https://github.com/lyoss-usm/Plataforma-CdRS/issues/19) (Gestión de Inventario) — el
+CRUD completo (Crear/Leer/Actualizar/Borrar) y la modificación de datos obtenidos de BGG son
+criterios de esta historia —, [#16](https://github.com/lyoss-usm/Plataforma-CdRS/issues/16) (épica
+administrativa) y [#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7) (Auth/RLS).
 
 ## 2.2 Auto-completado desde BGG
 
