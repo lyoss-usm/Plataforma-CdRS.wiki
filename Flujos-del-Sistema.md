@@ -1208,6 +1208,108 @@ y el RFC (control de acceso por roles segmentando Directivos, Senior, Junior).
 
 ## 3.4 Baneo de Usuarios (temporal y permanente)
 
+Sancionar a un usuario con mal uso del servicio: el **Directivo** aplica un baneo **temporal** o
+**permanente** desde Moderación (`/admin/miembros?tab=moderacion`,
+[#21](https://github.com/lyoss-usm/Plataforma-CdRS/issues/21)). El registro es una `Suspension`
+(`fechaInicio`, `fechaTermino` **NULL = permanente**, `razon` obligatoria y `rutModerador`). El
+bloqueo se aplica **en la capa de datos** (policy RLS o trigger sobre el `INSERT` de `Solicitud`),
+por lo que vale **igual para la web ([1.1](#11-solicitudes-web)) que para el mesón**
+([1.3](#13-préstamo-en-juntas-masivas-cajero)) y para cualquier cliente
+(criterio de [#21](https://github.com/lyoss-usm/Plataforma-CdRS/issues/21)); la UI solo comunica el
+rechazo.
+
+### Participantes
+
+- **Directivo (Moderador)**: aplica, levanta y consulta suspensiones (`rutModerador`).
+- **Usuario sancionado**: `Sansano` con una o más `Suspension`; sigue existiendo y conserva su
+  historial, solo no puede generar nuevas solicitudes.
+- **Sistema**: Supabase — DB con la política/trigger que bloquea el `INSERT` de `Solicitud` si hay una
+  `Suspension` activa.
+
+### Precondiciones
+
+- Directivo autenticado con el permiso `moderacion:suspender`
+  ([3.3](#33-permisos-por-rol), [admin.ts](https://github.com/lyoss-usm/Plataforma-CdRS/blob/main/src/lib/data/admin.ts)).
+- El usuario objetivo existe como `Sansano`; se ingresa `razon` (NOT NULL) y, para baneos temporales,
+  la `fechaTermino`.
+- El bloqueo está implementado en la capa de datos (política RLS o trigger sobre `Solicitud`), no en
+  la interfaz ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7), [#21](https://github.com/lyoss-usm/Plataforma-CdRS/issues/21)).
+
+### Flujo
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor D as Directivo (Moderador)
+    participant W as Panel admin (Moderación #21)
+    participant DB as Supabase (DB)
+    actor U as Usuario (sansano)
+
+    D->>W: (1) Entra a Moderación (guard: sesión + permiso moderacion:suspender)
+    W->>DB: (2) SELECT usuarios paginado + suspensiones vigentes (idx_suspencion_sansano_fecha_fin)
+    DB-->>W: (3) Lista de usuarios con su estado de suspensión
+    D->>W: (4) Abre la ficha de un usuario y decide sancionar o levantar
+    alt Banea temporal
+        D->>W: (5) Ingresa fechaTermino (hasta cuándo) + razón
+        W->>DB: (6) INSERT Suspension (rutSansano, rutModerador, fechaInicio = now(), fechaTermino, razon)
+        DB-->>W: (7) Baneo activo (el rango cubre now())
+    else Banea permanente
+        D->>W: (8) Ingresa la razón (fechaTermino NULL)
+        W->>DB: (9) INSERT Suspension (rutSansano, rutModerador, fechaInicio = now(), fechaTermino NULL, razon)
+        DB-->>W: (10) Baneo permanente activo
+    else Levanta el baneo (o vence)
+        D->>W: (11) Quita el baneo antes de tiempo
+        W->>DB: (12) UPDATE Suspension fechaTermino = now() (historiza el fin)
+        DB-->>W: (13) Ya no hay suspensión activa
+    end
+    U->>W: (14) Intenta solicitar (formulario web 1.1 o mesón 1.3)
+    W->>DB: (15) INSERT Solicitud evaluado por RLS/trigger (suspension_activa del rutSansano)
+    alt Suspensión activa
+        DB-->>W: (16) INSERT rechazado (la política no matchea)
+        W-->>U: (17) Mensaje de rechazo (el mismo aviso en web y en mesón)
+    else Sin suspensión activa
+        DB-->>W: (18) Solicitud aceptada (continúa en 1.1 o 1.3)
+    end
+```
+
+### Transiciones de estado involucradas
+
+| Entidad | Transición |
+|---|---|
+| `Suspension` | Alta con `INSERT` (temporal con `fechaTermino`, permanente con `fechaTermino NULL`); fin/levantamiento con `UPDATE fechaTermino = now()`. **No hay columna de estado**: la vigencia se evalúa por el rango de fechas |
+| `Solicitud` | El `INSERT` se **bloquea** mientras exista una `Suspension` activa del `rutSansano` (capa de datos); no se altera el flujo en `Ejemplar`/`Prestamo` |
+
+### Notas
+
+- **Suspensión activa**: `fechaInicio <= now() AND (fechaTermino IS NULL OR fechaTermino > now())`,
+  evaluación apoyada en `idx_suspencion_sansano_fecha_fin`. Los registros vencidos o levantados quedan
+  como historial (auditoría con `razon`, `rutModerador` y fechas), no se borran.
+- **Capa de datos, no la UI**: el rechazo lo produce una política RLS (o trigger) sobre el `INSERT` de
+  `Solicitud`; es válido para la web, el mesón y cualquier cliente futuro (#21). Los pasos
+  "Verifica Suspension" del mesón ([1.3](#13-préstamo-en-juntas-masivas-cajero), paso 8) y de la web
+  ([1.1](#11-solicitudes-web), paso 12) son solo UX: la DB manda.
+- **Evaluación sin leak de datos**: para que la anon key (web, [1.1](#11-solicitudes-web)) pueda ser
+  rechazada sin poder leer `Suspension`, la comprobación debe vivir en una **función `SECURITY
+  DEFINER`** (`suspension_activa(rut)`) que la política invoque; las tablas de moderación nunca se
+  exponen al público.
+- **Alcance del bloqueo**: solo impide **nuevas solicitudes** de préstamo; no cancela préstamos
+  activos ni elimina historial (criterio de #21: "el baneo impide realizar solicitudes... tanto
+  presenciales como por la web").
+- **Levantar / re-baneo**: levantar un baneo = `fechaTermino = now()` (se mantiene el registro como
+  histórico); un nuevo baneo tras expirar genera un nuevo `INSERT` con sus propias fechas y razón.
+- **Baneo inmutable a futuro**: `fechaInicio` siempre se inserta como `now()`; no hay baneos
+  programados (el "temporal" se expresa con `fechaTermino`, no con `fechaInicio`).
+- **Permisos**: solo Directivo (`moderacion:suspender`, [3.3](#33-permisos-por-rol)); el resto del
+  staff no ve el tab de Moderación.
+
+### Referencias
+
+Issue [#21](https://github.com/lyoss-usm/Plataforma-CdRS/issues/21) (Moderación),
+[#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7) (RLS sobre `Solicitud` y anon key),
+[#16](https://github.com/lyoss-usm/Plataforma-CdRS/issues/16) (épica administrativa), el RFC
+(moderación y prevención del mal uso) y la navegación de
+[admin.ts](https://github.com/lyoss-usm/Plataforma-CdRS/blob/main/src/lib/data/admin.ts).
+
 # 4. Flujos de Datos (Exportables)
 
 Flujos que transforman los datos operativos de la plataforma en insumos externos y vistas rápidas:
