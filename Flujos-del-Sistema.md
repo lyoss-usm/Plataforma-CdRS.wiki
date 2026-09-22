@@ -450,7 +450,7 @@ Flujos que gestionan el catálogo interno y su despliegue: alta/edición de Jueg
 autocompletado desde la API de BGG (con carátulas almacenadas en Supabase Storage), el tratamiento
 de Juegos Externos y la lectura/despliegue del catálogo al público. Se apoyan en la división de
 responsabilidades vigente: **el proxy BGG escribe/enriquece**, **Supabase Storage (bucket público
-`portadas`) sirve las imágenes** y **la base de datos solo guarda la ruta relativa** en
+`ludoteca`) sirve las imágenes** y **la base de datos solo guarda la ruta relativa** en
 `"Juego".pathImagen`.
 
 ## 2.1 Creación/Edición de un Juego y Ejemplar
@@ -585,7 +585,7 @@ esfuerzo manual (RFC). Toda petición externa pasa por el **proxy BGG**
 ([#8](https://github.com/lyoss-usm/Plataforma-CdRS/issues/8)): una API Route del servidor que
 centraliza las llamadas a BGG (evita CORS, normaliza las respuestas y aplica redundancia local),
 con un **fallback** cuando BGG no responde. Se apoya en la división de responsabilidades de esta
-sección: **el proxy escribe/enriquece**, **Supabase Storage (bucket público `portadas`) sirve las
+sección: **el proxy escribe/enriquece**, **Supabase Storage (bucket público `ludoteca`) sirve las
 imágenes** y **la DB guarda solo `pathImagen` (ruta relativa)**.
 
 ### Participantes
@@ -631,7 +631,7 @@ sequenceDiagram
             BGG-->>P: (11) XML con ficha completa (jugadores, duración, edad, peso, carátula)
             P->>P: (12) Extrae la URL de la carátula y normaliza
             P->>DB: (13) Upsert del Juego en la DB local con los datos BGG
-            P->>DB: (14) Descarga la carátula a Storage 'portadas' y escribe pathImagen (ruta relativa)
+            P->>DB: (14) Descarga la carátula a Storage 'ludoteca' y escribe pathImagen (ruta relativa)
             DB-->>P: (15) Juego enriquecido persistido
             P-->>W: (16) Ficha autocompletada (el Staff puede corregirla, ver Confirmaciones)
         else BGG lento o caído (> 3 s)
@@ -664,7 +664,7 @@ sequenceDiagram
   `src/lib/schemas/juego.ts`): jugadores min/max, duración, edad, calificación, **peso → dificultad**
   y links (manual/video).
 - **Carátula vía Storage**: el proxy **extrae la URL de imagen** de BGG, la almacena en el bucket
-  público `portadas` y guarda solo `pathImagen` (ruta relativa) en la DB; el CDN/Storage la sirve (la
+  público `ludoteca` y guarda solo `pathImagen` (ruta relativa) en la DB; el CDN/Storage la sirve (la
   base no depende del dominio externo).
 - **Datos editables**: los datos obtenidos de BGG **no son solo-lectura**; el Staff puede corregir la
   ficha desde [2.1](#21-creaciónedición-de-un-juego-y-ejemplar) (criterio de
@@ -759,6 +759,112 @@ Issue [#19](https://github.com/lyoss-usm/Plataforma-CdRS/issues/19) (criterio "E
 [2.1](#21-creaciónedición-de-un-juego-y-ejemplar) para la edición/eliminación de ejemplares.
 
 ## 2.4 Lectura y Despliegue de Catálogo
+
+Es la **cara pública** del catálogo: la lectura/exposición de los `Juego` del inventario a usuarios
+que **no inician sesión**, con disponibilidad, detalles, búsqueda y filtros paginados. Es el punto de
+partida de [1.1](#11-solicitudes-web) y corresponde a
+[#3](https://github.com/lyoss-usm/Plataforma-CdRS/issues/3) (Catálogo de Juegos, criterios ya
+implementados: carga e interacción en < 2 s, búsqueda sin mayúsculas/acentos, paginación
+server-side). El despliegue es **de solo lectura**: la única escritura pública es la creación de
+`Solicitud` ([1.1](#11-solicitudes-web)); toda lectura se canaliza por la **RPC
+`buscar_catalogo`**, no por acceso directo a las tablas.
+
+### Participantes
+
+- **Sansano (público)**: navega `/catalogo` sin autenticación, filtra y pide "Cargar más".
+- **Servidor (SvelteKit)**: `+page.server.ts` (carga inicial SSR) y `GET /api/catalogo`
+  (filtros y paginación), ambos a través de `obtenerCatalogo`.
+- **Supabase**: RPC `public.buscar_catalogo` (única vía de lectura pública, anon key) y bucket
+  público `ludoteca` con las carátulas (src directo del navegador).
+- **Componentes Svelte 5**: `GameCard` (reutiliza el renderizado de disponibilidad) y
+  `CatalogFilters`.
+
+### Precondiciones
+
+- La RPC `buscar_catalogo` existe y está habilitada para `anon`/`authenticated` (REVOKE de PUBLIC +
+  `GRANT EXECUTE`, `SECURITY DEFINER`, `STABLE`).
+- El bucket público `ludoteca` está configurado (`config.toml`: `public = true`, 1 MiB, solo
+  `image/jpeg`/`image/png`) y `pathImagen` apunta a un objeto suyo.
+- Sin requisitos de sesión: el navegador usa la **anon key**, la misma con la que [1.1](#11-solicitudes-web)
+  escribe la `Solicitud`.
+
+### Flujo
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Sansano (web, sin sesión)
+    participant W as Web pública (catálogo #3)
+    participant A as API /api/catalogo (SvelteKit)
+    participant DB as Supabase (RPC buscar_catalogo)
+
+    U->>W: (1) Entra a /catalogo
+    W->>A: (2) SSR: 1ª página sin filtros (obtenerCatalogo)
+    A->>DB: (3) POST rpc/buscar_catalogo (anon key, p_nombre='', offset=0, limit=10)
+    DB-->>A: (4) Página de Juegos + disponible (EXISTS Ejemplar 'En bodega', idx_ejemplar_juego_estado) + total (count(*) OVER ())
+    A-->>W: (5) CatalogPage { juegos, total, hayMas }
+    W->>W: (6) Render GameCard (badge Disponible/No disponible, imagen con src=pathImagen del bucket ludoteca)
+    opt Filtros (debounce ~300 ms)
+        U->>W: (7) Escribe/selecciona filtros (nombre, jugadores, duración, disponible, calificación, dificultad)
+        W->>A: (8) GET /api/catalogo con filtros (el temporizador de 300 ms evita una petición por carácter, AbortController cancela la anterior)
+        A->>DB: (9) buscar_catalogo con p_* (nombre normalizado + trigramas, rangos de jugadores/duración, disponible, dificultad)
+        DB-->>A: (10) Página filtrada + total de la búsqueda
+        A-->>W: (11) Reemplaza la lista (no acumula)
+    end
+    opt Cargar más (offset)
+        U->>W: (12) Presiona "Cargar más" (visible si hayMas)
+        W->>A: (13) GET /api/catalogo con offset += 10
+        A->>DB: (14) buscar_catalogo con offset/limit siguientes
+        DB-->>A: (15) Siguientes Juegos
+        A-->>W: (16) Acumula la página al final de la lista
+    end
+```
+
+### Transiciones de estado involucradas
+
+| Entidad | Transición |
+|---|---|
+| `Juego` | **Ninguna**: lectura pura; no se modifica al leer |
+| `Ejemplar` | **Ninguna**: `disponible` se **deriva** de `EXISTS` de un `'En bodega'` (no cambia nada) |
+
+### Notas
+
+- **Única vía pública de lectura**: `buscar_catalogo` está acotada (REVOKE de PUBLIC + GRANT a
+  `anon`/`authenticated`) y devuelve una lista fija de columnas públicas: datos de la ficha,
+  `disponible` y `total`. Nunca expone campos internos de inventario (`esExterno`, `situacion`,
+  `comentarios`, `componentes`).
+- **Disponibilidad derivada**: `disponible` = existe al menos un `Ejemplar` `'En bodega'` del juego
+  (apoyado en `idx_ejemplar_juego_estado`). **No** distingue `'Completo'`/`'Incompleto'` (una copia
+  incompleta igual marca "Disponible"; la coordinación por correo es de [1.1](#11-solicitudes-web)).
+  Un juego sin ejemplares aparece **"No disponible"** ([2.1](#21-creaciónedición-de-un-juego-y-ejemplar)).
+- **Búsqueda sin mayúsculas ni acentos**: `normalizar_texto` = `lower(unaccent())` (IMMUTABLE) + índice
+  GIN de trigramas `idx_juego_nombre_normalizado_trgm` para búsquedas parciales `%texto%`.
+- **Paginación y topes**: `limit` por defecto 10 y máximo 50 (la función lo acota con
+  `LEAST/coalesce`); `offset ≥ 0`; el `total` viene de `count(*) OVER ()` sobre el catálogo **ya
+  filtrado**. El límite `max_rows = 1000` de la API actúa de tope duro, al que nunca se llega.
+- **Carga SSR y caché**: la primera página llega en el HTML de `/catalogo` (`+page.server.ts`,
+  `prerender = false`); filtros y "Cargar más" usan `GET /api/catalogo`. El `AbortController` descarta
+  respuestas obsoletas (evita carreras al cambiar filtros rápido).
+- **Imágenes públicas**: `pathImagen` apunta a un objeto del bucket público `ludoteca`; el navegador
+  lo descarga directo desde el CDN de Storage (sin pasar por la API), de ahí `public = true` en
+  `config.toml`.
+- **Expansiones se listan igual**: `tipo` e `idJuegoBase` se muestran sin distinción de flujo
+  (coherente con [1.1](#11-solicitudes-web) y [2.1](#21-creaciónedición-de-un-juego-y-ejemplar)).
+- **Consistencia con el código (decisión pendiente)**: el seed actual persiste en `pathImagen` la URL
+  **absoluta** `{SUPABASE_URL}/storage/v1/object/public/ludoteca/<archivo>` y `GameCard` la usa tal
+  cual; el diseño planteado en esta sección asume **ruta relativa** (estable entre ambientes).
+  Pendiente de validar qué escribe el proxy BGG ([2.2](#22-auto-completado-desde-bgg)).
+- **Rendimiento < 2 s**: criterio de #3 cumplido (carga interactiva); las consultas se apoyan en los
+  índices (`idx_juego_tipo`, `idx_juego_nombre_normalizado_trgm`, `idx_ejemplar_juego_estado`) y
+  mantienen la métrica del RFC.
+
+### Referencias
+
+Issue [#3](https://github.com/lyoss-usm/Plataforma-CdRS/issues/3) (Catálogo de Juegos),
+[#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7) (Auth/RLS: anon key), la maqueta de
+[#23](https://github.com/lyoss-usm/Plataforma-CdRS/issues/23) (vista pública), el RFC (interfaz
+pública + búsqueda insensible a mayúsculas) y [1.1](#11-solicitudes-web) como punto de entrada del
+préstamo.
 
 # 3. Flujos de Administración (Usuarios y Moderación)
 
