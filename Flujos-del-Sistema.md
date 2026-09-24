@@ -1324,4 +1324,66 @@ panel. Reutilizan la misma información de las secciones 1 y 3 sin escribir sobr
 
 ## 4.1 Exportación de Datos a CSV
 
+Convierte los datos operativos de la plataforma en archivos CSV para análisis externos
+(NumPy/Pandas). Lo ejecuta el **Directivo** desde el panel (botón "Exportar" en Inicio,
+[#22](https://github.com/lyoss-usm/Plataforma-CdRS/issues/22)); las métricas rápidas de apoyo se ven
+en [4.2](#42-métricas-rápidas-dashboard).
+
+### Datasets (1 archivo por dataset)
+
+| Dataset | Fila por | Origen | Columnas |
+|---|---|---|---|
+| Préstamos | Préstamo | `Prestamo` | fechaRetiro, fechaDevolucion, fechaRevision, **duración (derivada)**, estadoPrestamo, tipoDocumento, rutPrestador, juego + idEjemplar, comentarios |
+| Solicitudes | Solicitud | `Solicitud` | fechaSolicitud, fechaSeleccionada, estadoSolicitud, rutSansano, juego + copia, idExpansion |
+| Inventario | Ejemplar | `Ejemplar` + `Juego` | juego (nombre, tipo), idEjemplar, estadoEjemplar, completitud, esExterno, situación |
+| Nómina | Sansano con cargo | `Sansano` + `Cargo` | nombre, RUT/ROL, correo, teléfono, cargo |
+
+### Formato
+
+- UTF-8 **sin BOM**, header en snake_case (español), fechas ISO-8601, comillas RFC 4180; una fila por
+  registro. Los IDs técnicos (idPréstamo, idSolicitud, idEjemplar, rutSansano) van como llaves de
+  join, nunca en lugar del nombre humanizado.
+- La **duración** del préstamo (fechaDevolucion − fechaRetiro) es una columna derivada del dataset
+  Préstamos.
+- Solo lectura: cada exportación es una consulta nueva, no escribe sobre las tablas.
+
+### Notas
+
+- Moderación (Suspensiones) queda fuera del MVP de exportación.
+- Guard de `/admin/*` con sesión + rol ([#7](https://github.com/lyoss-usm/Plataforma-CdRS/issues/7));
+  el Directivo dispara la exportación desde el panel.
+
+### Referencias
+
+Issues [#22](https://github.com/lyoss-usm/Plataforma-CdRS/issues/22) (Exportación) y
+[#16](https://github.com/lyoss-usm/Plataforma-CdRS/issues/16) (épica).
+
 ## 4.2 Métricas Rápidas (dashboard)
+
+Vista resumida del estado operativo del club en Inicio/Home. **Solo lectura**, derivadas del modelo
+(secciones 1–3), sin escribir sobre él. Se definen junto a la exportación
+[#22](https://github.com/lyoss-usm/Plataforma-CdRS/issues/22).
+
+### KPIs (tarjetas numéricas con sparkline de 7 días)
+
+| KPI | Valor | Fuente |
+|---|---|---|
+| Préstamos activos | Conteo `Prestamo` estado `'Activo'` | [1.2](#12-préstamos-general)/[1.3](#13-préstamo-en-juntas-masivas-cajero) |
+| Solicitudes pendientes | Conteo `Solicitud` `'Pendiente'` (+ vencidas en sublínea) | [1.1](#11-solicitudes-web)/[1.2](#12-préstamos-general) |
+| Ejemplares disponibles | `'En bodega'` / total de ejemplares (con contador de externos) | [2.1](#21-creaciónedición-de-un-juego-y-ejemplar)/[2.3](#23-juegos-externos) |
+| Devueltos por revisar | `Ejemplar` estado `'Para revisar'` | [1.4](#14-devolución-y-revisión) |
+
+### Top 5 más prestados
+
+Los 5 juegos (base o expansión) con más préstamos en los últimos 30 días y su conteo
+(Préstamo → Solicitud → Ejemplar → Juego, `fechaRetiro` dentro del rango).
+
+### Notas
+
+- Sparkline: préstamos creados por día (últimos 7 días).
+- Historial de métricas, comparativas y exportación de métricas quedan fuera del MVP (futuras épicas).
+
+### Referencias
+
+Issues [#22](https://github.com/lyoss-usm/Plataforma-CdRS/issues/22) y
+[#16](https://github.com/lyoss-usm/Plataforma-CdRS/issues/16) (épica).
