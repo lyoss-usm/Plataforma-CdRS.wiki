@@ -1,4 +1,7 @@
-<img src="https://github.com/user-attachments/assets/e5ebfa32-b146-4b7f-a0ea-f8d365322d64">
+
+<img width="1398" height="888" alt="supabase-schema-default(1)" src="https://github.com/user-attachments/assets/20ebee4d-8567-4586-a72f-7b1c0d137911" />
+
+
 
 
 Para consultar los detalles 
