@@ -4,6 +4,8 @@
 Versión probada: `main` desplegada en producción (Vercel + Supabase), con datos de prueba.
 Fecha: miércoles 25-11-2026 · 6 participantes en **2 sesiones simultáneas** (A y B).
 
+> *Spreadsheet*: [Planilla Testing 25Nov - Plataforma CdRS](https://docs.google.com/spreadsheets/d/1rUaUrzyhIiUDqYNOG4ZAX0L6tgggu6X82RL0WPPN0ys/edit?usp=sharing)
+
 ---
 
 ## 1. Objetivo
