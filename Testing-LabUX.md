@@ -24,8 +24,16 @@ de quien usa la interfaz.
 ## 2. Tareas
 
 Son **4 tareas**: dos de Préstamos, una de Inventario y una de Miembros. Se leen tal cual al
-participante, **una a la vez**, en el orden de la tabla. Cada bloque usa una cuenta distinta (ver
-sección 3).
+participante, **una a la vez**, en el orden de la tabla. Cada bloque usa una cuenta distinta y un
+dispositivo fijo (ver sección 3):
+
+| Bloque | Dispositivo | Por qué |
+|---|---|---|
+| 1. Préstamos (T1–T2) | **Celular** | Es el uso real: mesón, fila y cámara para escanear el QR. |
+| 2. Inventario (T3) | **PC** | Revisión del inventario, con más calma. |
+| 3. Miembros (T4) | **PC** | Formulario largo, lo hace el Directivo. |
+
+Ambas sesiones usan los mismos dispositivos por bloque, para que los resultados sean comparables.
 
 Las dos sesiones trabajan **al mismo tiempo sobre la misma base de datos**, así que no se puede
 reiniciar entre participantes. Por eso **cada participante tiene su propio set de datos** (tabla 2.1):
@@ -34,20 +42,24 @@ que el ID del participante en la planilla (P1 usa el set 1, etc.). No hay que bu
 
 La columna **Qué observar** es solo para quien dirige la prueba: no se lee al participante.
 
-### Bloque 1 — Préstamos (cuenta Junior)
+### Bloque 1 — Préstamos (cuenta Junior · celular)
+
+En este bloque el juego **no se dicta**: se entrega la **etiqueta QR** del set (sección 3), como si
+fuera la caja del juego. El participante puede escanearla con la cámara o, si no puede o prefiere no
+hacerlo, escribir el código impreso bajo el QR.
 
 | # | Lo que se le dice al participante | Qué observar / resultado esperado |
 |---|---|---|
-| T1 | "Llega un estudiante a pedir el juego con código **[T1 · Código]**. Su RUT es **[T1 · RUT]**. Deja su carnet. Regístrale el préstamo." | ¿Entra por el menú (**Préstamos**) o por el Inicio (**Juntas**)? ¿Duda entre los dos nombres? Esperado: aparece **[T1 · Nombre esperado]** y el préstamo se inicia. |
-| T2 | "Un estudiante te devuelve el juego con código **[T2 · Código]**. Regístralo." | ¿Encuentra dónde se devuelve? No hay botón "Devolver": el botón «Terminar préstamo y prestar otro juego» aparece solo tras escribir el código. ¿Duda por ese texto? Esperado: el préstamo termina y el juego queda "Para revisar". |
+| T1 | "Llega un estudiante a pedir **este juego**." (entregar la etiqueta **[T1 · Código]**) "Su RUT es **[T1 · RUT]**. Deja su carnet. Regístrale el préstamo." | ¿Entra por el menú (**Préstamos**) o por el Inicio (**Juntas**)? ¿Duda entre los dos nombres? ¿Escanea el QR o escribe el código? Si intentó escanear y no pudo, ¿por qué? Esperado: aparece **[T1 · Nombre esperado]** y el préstamo se inicia. |
+| T2 | "Un estudiante te devuelve **este juego**." (entregar la etiqueta **[T2 · Código]**) "Regístralo." | ¿Encuentra dónde se devuelve? No hay botón "Devolver": el botón «Terminar préstamo y prestar otro juego» aparece solo tras escanear o escribir el código. ¿Duda por ese texto? ¿Escanea el QR o escribe el código? Esperado: el préstamo termina y el juego queda "Para revisar". |
 
-### Bloque 2 — Inventario (cuenta Senior)
+### Bloque 2 — Inventario (cuenta Senior · PC)
 
 | # | Lo que se le dice al participante | Qué observar / resultado esperado |
 |---|---|---|
 | T3 | "El juego con código **[T3 · Código]** se devolvió y quedó pendiente de revisión. Ya lo contaste y está completo. Déjalo disponible otra vez." | ¿Descubre que debe ir a Inventario y editar la copia? ¿Intenta buscar por el código? (hoy el buscador no lo encuentra; la copia es del juego **[T3 · Juego]**). Esperado: Estado "En bodega" y Completitud "Completo". |
 
-### Bloque 3 — Miembros (cuenta Directivo)
+### Bloque 3 — Miembros (cuenta Directivo · PC)
 
 | # | Lo que se le dice al participante | Qué observar / resultado esperado |
 |---|---|---|
@@ -95,35 +107,45 @@ no acepta un RUT, ROL, correo o teléfono repetido). Simulan los datos que la pe
 ## 3. Preparación
 
 **Entorno**
-- La app está **desplegada en internet**: se prueba desde el navegador del computador (LabUX) o del
-  celular, **sin instalar nada**. La URL la comparte el equipo de desarrollo antes de la sesión.
+- La app está **desplegada en internet**: se prueba desde el navegador, **sin instalar nada**. La URL
+  la comparte el equipo de desarrollo antes de la sesión.
+- Cada sesión necesita **un celular con cámara** (Préstamos) y **un PC del LabUX** (Inventario y
+  Miembros). La app funciona por HTTPS, así que el navegador del celular puede usar la cámara: dar el
+  permiso de cámara antes de la primera sesión.
 - Los datos de prueba ya están cargados y **no se reinician** durante el testing (ver sección 2).
 - Si algo no funciona (error, página caída, dato que no aparece), anotarlo en **Problemas** y avisar
   al equipo de desarrollo; si bloquea la tarea, pasar al siguiente set de reserva.
 
-**Cuentas.** La cuenta depende del bloque, no de la persona. Quien dirige la prueba inicia sesión
-antes de cada bloque (y cierra la anterior); el participante no maneja cuentas. Ambas sesiones usan
-las mismas cuentas al mismo tiempo, sin problema. **La contraseña se entrega por interno** a quienes
-dirigen la prueba (no se publica).
+**Cuentas.** La cuenta depende del bloque, no de la persona; el participante no maneja cuentas.
+Ambas sesiones usan las mismas cuentas al mismo tiempo, sin problema. **La contraseña se entrega por
+interno** a quienes dirigen la prueba (no se publica).
 
-| Bloque | Cuenta |
-|---|---|
-| 1. Préstamos (T1–T2) | `dev.junior@usm.cl` |
-| 2. Inventario (T3) | `dev.senior@usm.cl` |
-| 3. Miembros (T4) | `dev.directivo@usm.cl` |
+| Bloque | Dispositivo | Cuenta |
+|---|---|---|
+| 1. Préstamos (T1–T2) | Celular | `dev.junior@usm.cl` (queda con la sesión iniciada todo el día) |
+| 2. Inventario (T3) | PC | `dev.senior@usm.cl` |
+| 3. Miembros (T4) | PC | `dev.directivo@usm.cl` |
+
+En el PC, quien dirige cambia de cuenta entre T3 y T4 (cerrar sesión e ingresar con la otra) y vuelve
+a `dev.senior@usm.cl` antes del siguiente participante.
+
+**Etiquetas QR (antes del testing).** Se imprimen desde la sección **Inventario** de la app
+(impresión en lote). Separar las etiquetas de **T1 y T2 de cada set** (incluidas las reservas) y
+dejarlas en un sobre o junto a la tarjeta de T4 del mismo set: la sesión A se lleva los sets 1–3 y la
+B los 4–6. Cada etiqueta tiene el código impreso bajo el QR, que sirve de respaldo si la cámara falla.
 
 **Antes de cada participante**
-- Tener a mano su **set** (tabla 2.1) y su **tarjeta** (tabla 2.2).
+- Tener a mano su **set** (tabla 2.1), sus **etiquetas QR** de T1 y T2 y su **tarjeta** (tabla 2.2).
 - Anotar en la planilla su ID (= número de set) y la sesión (A o B).
+- Celular en la pantalla de Inicio con `dev.junior@usm.cl`; PC en el Inicio con `dev.senior@usm.cl`.
 
 **Ojo con los datos de prueba.** Los juegos se llaman "[SEED] Base 0003: oval pillow" y al invitar (T4)
 aparecen cargos inventados ("[SEED] Cargo 0001…"). Hay que avisar al participante que los nombres son
 de prueba (ya está en el guion).
 
 **Otros**
-- Las tareas de Préstamos se hacen idealmente **en celular** (la app funciona por HTTPS, así que
-  también se puede usar la cámara para escanear QR).
-- Tener lista la grabación de pantalla y audio.
+- Tener lista la grabación de pantalla y audio en **ambos** dispositivos (en el celular, la grabación
+  de pantalla del propio teléfono).
 
 ---
 
@@ -135,8 +157,7 @@ de prueba (ya está en el guion).
    (Notion, AppSheet, Google Forms, papel, otro)?
 4. ¿Ya habías usado la nueva plataforma del club? (Sí / No / Solo la vi)
 5. ¿Qué tan cómodo te sientes usando apps y páginas web? (Bajo / Medio / Alto)
-6. ¿Harías la prueba desde el celular o el computador?
-7. ¿Aceptas que grabemos la pantalla y tu voz durante la prueba? (solo para análisis interno)
+6. ¿Aceptas que grabemos la pantalla y tu voz durante la prueba? (solo para análisis interno)
 
 Las respuestas se anotan en la hoja **Participantes** de la planilla, junto con la sesión (A o B).
 
@@ -186,6 +207,7 @@ menos o más?
 | Errores | Cantidad de veces que fue a un lugar equivocado o apretó algo que no correspondía |
 | Esfuerzo percibido | Al terminar la tarea, preguntar: "¿Te resultó Fácil, Medio o Difícil?" |
 | Por dónde entró | Solo T1: menú "Préstamos" o Inicio "Juntas" |
+| Cómo ingresó el juego | Solo T1 y T2: escaneó el QR, intentó escanear y terminó escribiendo, o escribió el código |
 
 **Cuestionario final** (1 = totalmente en desacuerdo, 7 = totalmente de acuerdo):
 
