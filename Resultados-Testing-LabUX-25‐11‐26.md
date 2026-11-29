@@ -40,6 +40,8 @@
 
 - **Lo que gustó:** el préstamo con QR («más rápido que escribir el nombre del juego») y la
   organización del inventario.
+- **Qué mejorar:** a P1 le preocupa trabajar con RUT, porque hasta ahora registraban por nombre y
+  puede haber problemas si el estudiante deja un documento sin RUT. P2 pidió botones más claros.
 - **Comparado con el sistema anterior:** P1 lo encontró más fácil; P2, más difícil («el formulario era
   más simple»).
 
@@ -63,6 +65,8 @@ la devolución escondida (A.4) y la revisión sin botón propio (A.2).
 **Pedidos del club** (no son errores; se discuten antes de implementarlos):
 
 - Prestar buscando el juego **por nombre** («catan» → catan 1, catan 2…).
+- Revisar la identificación del estudiante **solo por RUT**: antes registraban por nombre, y no está
+  claro qué pasa si deja un documento sin RUT.
 - Simplificar los ejemplares: casi ningún juego tiene más de una copia.
 - Registrar piezas faltantes, asistencia a la junta y estadísticas de préstamos.
 
