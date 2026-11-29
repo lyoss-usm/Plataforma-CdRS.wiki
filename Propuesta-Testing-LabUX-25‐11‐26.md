@@ -6,7 +6,7 @@ Fecha: miércoles 25-11-2026 · 6 participantes en **2 sesiones simultáneas** (
 
 > *Spreadsheet*: [Planilla Testing 25Nov - Plataforma CdRS](https://docs.google.com/spreadsheets/d/1rUaUrzyhIiUDqYNOG4ZAX0L6tgggu6X82RL0WPPN0ys/edit?usp=sharing)
 > 
-> *URL Testing*: [Club de Rol Sansano - Testing UI](https://clubderolsansano.vercel.app/)
+> *URL Testing*: **No disponible**, se testeo con [v0.2.0](https://github.com/lyoss-usm/Plataforma-CdRS/releases/tag/v0.2.0)
 
 ---
 
